@@ -94,6 +94,8 @@ def db():
     if "oidc" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN oidc TEXT")   # Farm: „Aussteller|sub“ des verknüpften SSO-Kontos
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users (oidc)")
+    if "image" not in {r["name"] for r in con.execute("PRAGMA table_info(printers)")}:
+        con.execute("ALTER TABLE printers ADD COLUMN image TEXT")   # Farm: optionales Bild zum Wiedererkennen
     if "prepay" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN prepay INTEGER NOT NULL DEFAULT 0")   # 1 = zahlt vorab (siehe pay_mode)
     fcols = {r["name"] for r in con.execute("PRAGMA table_info(filaments)")}
@@ -434,9 +436,9 @@ def stats(con, user_id=None, months=12):
 # --- Farm: mehrere Drucker -------------------------------------------------------------------
 def printers(con, active_only=False):
     """Drucker der Werkstatt in der gewählten Reihenfolge; 0 beim Druckbereich = keine Grenze in dieser Achse."""
-    rows = con.execute("SELECT id, name, bed_x, bed_y, bed_z, active, note FROM printers"
+    rows = con.execute("SELECT id, name, bed_x, bed_y, bed_z, active, note, image FROM printers"
                        + (" WHERE active = 1" if active_only else "") + " ORDER BY position, id").fetchall()
-    return [{"id": r[0], "name": r[1], "bed": (r[2] or 0.0, r[3] or 0.0, r[4] or 0.0), "active": bool(r[5]), "note": r[6]}
+    return [{"id": r[0], "name": r[1], "bed": (r[2] or 0.0, r[3] or 0.0, r[4] or 0.0), "active": bool(r[5]), "note": r[6], "image": r[7]}
             for r in rows]
 
 
@@ -471,9 +473,9 @@ def fits_printer(e, p):
 
 
 def printer_stats(con):
-    """[(Name, offene Aufträge, gedruckte Teile, Gramm), …] je Drucker, zuletzt ohne Zuweisung (Name None)."""
-    out = {p["id"]: [p["name"], 0, 0, 0.0] for p in printers(con)}
-    out[None] = [None, 0, 0, 0.0]
+    """[(Name, offene Aufträge, gedruckte Teile, Gramm, Bild), …] je Drucker, zuletzt ohne Zuweisung (Name None)."""
+    out = {p["id"]: [p["name"], 0, 0, 0.0, p["image"]] for p in printers(con)}
+    out[None] = [None, 0, 0, 0.0, None]
     for e in con.execute("SELECT * FROM links").fetchall():
         row = out.get(e["printer_id"], out[None])
         if e["status"] in ("neu", "geplant"):
@@ -552,7 +554,8 @@ def assign_printer(link_id):
                 abort(400, _("Das Modell passt nicht auf diesen Drucker."))
             pid = p["id"]
         con.execute("UPDATE links SET printer_id = ? WHERE id = ?", (pid, link_id))
-    return redirect(url_for("entry", link_id=link_id))
+    # aus der Liste (Ziehen auf einen Drucker) zurück zur Liste, sonst zum Auftrag
+    return redirect(safe_next() if request.form.get("next") else url_for("entry", link_id=link_id))
 
 
 def parse_mm(v):
@@ -644,7 +647,7 @@ MAX_VOLUME = 1_000_000   # cm³ = 1 m³; mehr kann kein Hobbydrucker
 PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file"}
 PAGES = {"entry", "new", "profile", "users", "settings", "stats_page"}   # ohne Anmeldung → Login, danach zurück
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-ADMIN_ONLY = {"save_previews", "save_currency", "save_look", "set_status", "attach_model", "users", "create_invite", "toggle_user", "settings", "save_bed",
+ADMIN_ONLY = {"printer_image", "save_previews", "save_currency", "save_look", "set_status", "attach_model", "users", "create_invite", "toggle_user", "settings", "save_bed",
               "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
               "save_legal", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
               "save_bambuddy", "import_bambuddy", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
@@ -1123,12 +1126,15 @@ def index():
         people = con.execute("SELECT id, name FROM users ORDER BY name").fetchall() if g.admin else []
         costs = {e["id"]: estimate(con, e) for e in entries}
         farm = printers(con) if g.admin else []
+        # offene Aufträge → Drucker, auf die sie passen: nur diese lassen sich in der Liste ziehen
+        drag = {e["id"]: " ".join(str(p["id"]) for p in farm if p["active"] and fits_printer(e, p))
+                for e in entries if e["status"] in ("neu", "geplant")} if len(farm) > 1 and not arch else {}
         pays = {e["id"]: pay_info(con, e) for e in entries}
         scope = (f"COALESCE(archived, '') {'!=' if arch else '='} ''", ()) if g.admin else ("user_id = ?", (g.user["id"],))
         counts = dict(con.execute(f"SELECT status, COUNT(*) FROM links WHERE {scope[0]} GROUP BY status",
                                   scope[1]).fetchall())
     return render_template("list.html", entries=entries, people=people, f=f, costs=costs, counts=counts, arch=arch,
-                           pays=pays, farm=farm if len(farm) > 1 else [], printer_names={p["id"]: p["name"] for p in farm})
+                           pays=pays, drag=drag, farm=farm if len(farm) > 1 else [], printer_names={p["id"]: p["name"] for p in farm})
 
 
 @app.post("/archive")
@@ -2191,22 +2197,60 @@ def import_bambuddy():
     return settings_page("filamente", bb_added=added, bb_skipped=skipped)
 
 
+def printer_upload():
+    """(Daten, Endung) des mitgeschickten Druckerbilds oder None; geprüft wird der Inhalt, nicht der Dateiname."""
+    f = request.files.get("image")
+    data = f.read(MAX_IMAGE + 1) if f and f.filename else b""
+    if not data:
+        return None
+    ext = image_ext(data)
+    if not ext or len(data) > MAX_IMAGE:
+        abort(400, _("Nur JPG, PNG, GIF oder WebP bis 5 MB."))
+    return data, ext
+
+
+def set_printer_image(con, pid, upload):
+    """Bild des Druckers ersetzen; upload None = entfernen."""
+    old = con.execute("SELECT image FROM printers WHERE id = ?", (pid,)).fetchone()[0]
+    name = None
+    if upload:
+        data, ext = shrink(upload[0]) or upload
+        name = f"printer-{pid}-{secrets.token_hex(4)}.{ext}"   # neuer Name, damit der Browser nicht das alte zeigt
+        with open(os.path.join(IMAGES, name), "wb") as f:
+            f.write(data)
+    con.execute("UPDATE printers SET image = ? WHERE id = ?", (name, pid))
+    if old and os.path.exists(os.path.join(IMAGES, old)):
+        os.remove(os.path.join(IMAGES, old))
+
+
+@app.get("/printer-img/<name>")
+def printer_image(name):
+    with db() as con:   # nur Werkstatt (ADMIN_ONLY): Freunde erfahren nichts über die Drucker
+        if not con.execute("SELECT 1 FROM printers WHERE image = ?", (name,)).fetchone():
+            abort(404)
+    return send_from_directory(IMAGES, name)
+
+
 @app.post("/settings/printers")
 def add_printer():
+    upload = printer_upload()
     with db() as con:
         n = con.execute("SELECT COUNT(*) FROM printers").fetchone()[0]
         if n >= PRINTER_MAX:
             abort(400, _("Höchstens {n} Drucker.", n=PRINTER_MAX))
         name = request.form.get("name", "").strip()[:40] or _("Drucker {n}", n=n + 1)
         pos = con.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM printers").fetchone()[0]
-        con.execute("INSERT INTO printers (name, bed_x, bed_y, bed_z, position) VALUES (?, ?, ?, ?, ?)",
-                    (name, *[parse_mm(request.form.get(k)) for k in ("bed_x", "bed_y", "bed_z")], pos))
+        pid = con.execute("INSERT INTO printers (name, bed_x, bed_y, bed_z, position) VALUES (?, ?, ?, ?, ?)",
+                          (name, *[parse_mm(request.form.get(k)) for k in ("bed_x", "bed_y", "bed_z")], pos)).lastrowid
+        if upload:
+            set_printer_image(con, pid, upload)
     return redirect(url_for("settings", tab="drucker"))
 
 
 @app.post("/settings/printers/<int:pid>")
 def save_printer(pid):
     active = 1 if request.form.get("active") else 0
+    upload = printer_upload()
     with db() as con:
         if not con.execute("SELECT 1 FROM printers WHERE id = ?", (pid,)).fetchone():
             abort(404)
@@ -2215,6 +2259,8 @@ def save_printer(pid):
                     (name, *[parse_mm(request.form.get(k)) for k in ("bed_x", "bed_y", "bed_z")], active, pid))
         if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
             abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))   # abort macht die Änderung rückgängig
+        if upload or request.form.get("clear_image"):
+            set_printer_image(con, pid, upload)
     return redirect(url_for("settings", tab="drucker"))
 
 
@@ -2225,9 +2271,12 @@ def delete_printer(pid):
             abort(400, _("Der letzte Drucker lässt sich nicht löschen."))
         if con.execute("SELECT 1 FROM links WHERE printer_id = ?", (pid,)).fetchone():
             abort(400, _("Dem Drucker sind noch Aufträge zugeordnet."))
+        row = con.execute("SELECT image FROM printers WHERE id = ?", (pid,)).fetchone()
         con.execute("DELETE FROM printers WHERE id = ?", (pid,))
         if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
             abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))
+        if row and row[0] and os.path.exists(os.path.join(IMAGES, row[0])):   # erst, wenn das Löschen feststeht
+            os.remove(os.path.join(IMAGES, row[0]))
     return redirect(url_for("settings", tab="drucker"))
 
 

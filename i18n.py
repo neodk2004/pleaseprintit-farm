@@ -72,6 +72,10 @@ T = {
     "Ohne Verknüpfung brauchst du dein Passwort. Hast du keines, hilft dir „Passwort vergessen“ oder die Werkstatt.":
         ("Without the link you need your password. If you don't have one, use “Forgot password” or ask the workshop.",
          "Sans l'association, il te faut ton mot de passe. Si tu n'en as pas, utilise « Mot de passe oublié » ou demande à l'atelier."),
+    "Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.":
+        ("Drag a request onto a printer to assign it.", "Glisse une demande sur une imprimante pour l'attribuer."),
+    "Bild (optional)": ("Picture (optional)", "Image (facultative)"),
+    "Bild entfernen": ("Remove picture", "Supprimer l'image"),
     # --- Bambuddy ---
     "Bambuddy (optional)": ("Bambuddy (optional)", "Bambuddy (facultatif)"),
     "Filamente und Farben aus deinem Bambuddy übernehmen. Der API-Schlüssel braucht nur das Recht „Read Status“, er wird verschlüsselt gespeichert und nie wieder angezeigt. Der Knopf zum Übernehmen steht unter „Filamente“.":

@@ -20,11 +20,17 @@
   {{ month_bars(st) }}
 </section>
 
+{% if farm %}
+<section class="card rise" style="--i:3;margin-top:var(--s4)">
+  <h3>{{ icon('ruler') }} {{ _('Je Drucker') }}</h3>
+  <ul class="farm-stats">{% for name, open, pieces, g_, image in farm %}<li>
+    {% if image %}<img class="printer-pic" src="{{ url_for('printer_image', name=image) }}" alt="">{% endif %}
+    <b>{{ name or _('Nicht zugewiesen') }}</b>
+    <span class="mono">{{ _('{n} offen', n=open) }} · {{ _('{n} Stück', n=pieces) }} · {{ num(g_ / 1000, 2) }} kg</span></li>{% endfor %}</ul>
+</section>
+{% endif %}
+
 <div class="stats-grid">
-  {% if farm %}<section class="card rise" style="--i:3">
-    <h3>{{ icon('ruler') }} {{ _('Je Drucker') }}</h3>
-    <ul class="toplist">{% for name, open, pieces, g_ in farm %}<li><span>{{ name or _('Nicht zugewiesen') }}</span><span class="mono">{{ _('{n} offen', n=open) }} · {{ _('{n} Stück', n=pieces) }} · {{ num(g_ / 1000, 2) }} kg</span></li>{% endfor %}</ul>
-  </section>{% endif %}
   <section class="card rise" style="--i:3">
     <h3>{{ icon('layers') }} {{ _('Nach Status') }}</h3>
     <ul class="toplist">{% for s in statuses %}<li>{{ badge(s) }}<span class="mono">{{ t.status.get(s, 0) }}</span></li>{% endfor %}</ul>

@@ -18,8 +18,9 @@
   <h3>{{ icon('ruler') }} {{ _('Deine Drucker') }}</h3>
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Größtes Modell, das dein Drucker schafft. Freunde können größere Dateien nicht einreichen (Drehen wird berücksichtigt). Leer = keine Grenze.') }} {{ _('Eine Datei muss auf mindestens einen aktiven Drucker passen. Freunde sehen nie die Namen, nur ihren Platz.') }}</p>
   {% for p in printers %}
-  <form class="printer{{ '' if p.active else ' off' }}" method="post" action="{{ url_for('save_printer', pid=p.id) }}">
+  <form class="printer{{ '' if p.active else ' off' }}" method="post" enctype="multipart/form-data" action="{{ url_for('save_printer', pid=p.id) }}">
     <div class="row">
+      {% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="">{% endif %}
       <span class="grow"><input name="name" value="{{ p.name }}" maxlength="40" required aria-label="{{ _('Name des Druckers') }}"></span>
       <label><input type="checkbox" name="active" value="1"{% if p.active %} checked{% endif %}> {{ _('aktiv') }}</label>
     </div>
@@ -30,6 +31,10 @@
       {% endfor %}
       <button class="btn btn-primary">{{ _('Speichern') }}</button>
       {% if printers|length > 1 %}<button class="btn-link danger" formaction="{{ url_for('delete_printer', pid=p.id) }}">{{ icon('trash') }} {{ _('Drucker löschen') }}</button>{% endif %}
+    </div>
+    <div class="row">
+      <label>{{ _('Bild (optional)') }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp"></label>
+      {% if p.image %}<label><input type="checkbox" name="clear_image" value="1"> {{ _('Bild entfernen') }}</label>{% endif %}
     </div>
   </form>
   {% if printers|length > 1 and options %}
@@ -44,9 +49,10 @@
   {% endif %}
   {% endfor %}
   {% if printers|length < printer_max %}
-  <form class="row printer-add" method="post" action="{{ url_for('add_printer') }}" style="border-top:1px solid var(--line);padding-top:var(--s4);margin-top:var(--s3)">
+  <form class="row printer-add" method="post" enctype="multipart/form-data" action="{{ url_for('add_printer') }}" style="border-top:1px solid var(--line);padding-top:var(--s4);margin-top:var(--s3)">
     <span class="grow"><input name="name" maxlength="40" placeholder="{{ _('Name des Druckers') }}" aria-label="{{ _('Name des Druckers') }}"></span>
     {% for axis in ('x', 'y', 'z') %}<label>{{ axis|upper }} <span class="unit"><input type="number" name="bed_{{ axis }}" min="0" max="10000" step="0.1" inputmode="decimal" placeholder="–"> mm</span></label>{% endfor %}
+    <label>{{ _('Bild (optional)') }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp"></label>
     <button class="btn">{{ icon('plus') }}{{ _('Drucker hinzufügen') }}</button>
   </form>
   {% else %}<p class="hint">{{ _('Höchstens {n} Drucker.', n=printer_max) }}</p>{% endif %}

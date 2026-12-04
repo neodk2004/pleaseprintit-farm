@@ -43,11 +43,21 @@
 {% endif %}
 {% endif %}
 
+{% if drag %}
+<form id="drop" class="drop card" method="post" data-url="{{ url_for('assign_printer', link_id=0) }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  <p class="hint">{{ _('Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.') }}</p>
+  {% for p in farm if p.active %}<button class="drop-target" type="submit" name="printer_id" value="{{ p.id }}" disabled>{% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="" draggable="false">{% endif %}{{ p.name }}</button>{% endfor %}
+  <button class="drop-target" type="submit" name="printer_id" value="" disabled>{{ _('Nicht zugewiesen') }}</button>
+</form>
+<script src="{{ url_for('static', filename='drag.js') }}" defer></script>
+{% endif %}
+
 {% if entries %}
 <ul class="orders">
-{% for e in entries %}{% set c = costs[e.id] %}<li class="rise{{ ' select-row' if g.admin }}" style="--i:{{ [loop.index0, 10]|min + 3 }}">
+{% for e in entries %}{% set c = costs[e.id] %}<li class="rise{{ ' select-row' if g.admin }}" style="--i:{{ [loop.index0, 10]|min + 3 }}"{% if e.id in drag %} draggable="true" data-id="{{ e.id }}" data-fits="{{ drag[e.id] }}"{% endif %}>
   {% if g.admin %}<input type="checkbox" name="id" value="{{ e.id }}" form="bulk" aria-label="{{ _('Auftrag {nr} auswählen', nr='%04d'|format(e.id)) }}">{% endif %}
-  <a class="order" data-s="{{ e.status }}" href="{{ url_for('entry', link_id=e.id) }}">
+  <a class="order" draggable="false" data-s="{{ e.status }}" href="{{ url_for('entry', link_id=e.id) }}">
     {{ thumb(e) }}
     <span style="min-width:0"><span class="order-head">{{ nr(e) }}{{ badge(e.status) }}{% set p = pays[e.id] %}{% if p and (p.needs or p.paid) %}<span class="chip">{{ icon('coin') }}{{ _('bezahlt') if p.paid else cur() ~ ' ' ~ _('offen') }}</span>{% endif %}{% if e.filament %}{{ filament_chip(e) }}{% endif %}{% if farm and e.printer_id in printer_names %}<span class="chip">{{ printer_names[e.printer_id] }}</span>{% endif %}</span>
       <span class="order-title">{{ e.title }}</span>

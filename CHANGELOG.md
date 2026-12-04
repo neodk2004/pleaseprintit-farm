@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.0-beta.2] – 2026-12-04
+
+### Added
+- Drag and drop in the request list: pull a new or planned request onto a printer to assign it (mouse only; printers that are too small are blocked).
+- Optional picture per printer, shown in the drop bar, settings and statistics. Visible to the workshop only.
+
+### Changed
+- Statistics “per printer” use the full width, with the printers side by side.
+
 ## [0.1.0-beta.1] – 2026-12-04
 
 First public beta of the Farm edition, based on PleasePrintit 1.9.0.

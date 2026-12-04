@@ -1028,6 +1028,45 @@ assert printer_of(color_order()) in (p1, klein)
 assert 'value="auto" selected' in admin.get("/settings?tab=drucker").data.decode()
 admin.post("/settings/assign", data={"assign_mode": ""})
 
+# Farm: Ziehen aus der Liste; nur passende Drucker, zurück zur Liste, nie auf fremde Seiten
+a4 = color_order("80")
+page = admin.get("/").data.decode()
+assert 'id="drop"' in page and re.search(rf'data-id="{a4}" data-fits="([^"]*)"', page).group(1).split().count(str(klein)) == 0
+assert 'id="drop"' not in farmer.get("/").data.decode() and "data-id=" not in farmer.get("/").data.decode()
+r = admin.post(f"/entry/{a4}/printer", data={"printer_id": gross, "next": "/?status=neu"})
+assert r.status_code == 302 and r.headers["Location"].endswith("/?status=neu") and printer_of(a4) == gross
+r = admin.post(f"/entry/{a4}/printer", data={"printer_id": "", "next": "//evil.example"})
+assert r.headers["Location"] == "/" and printer_of(a4) is None
+
+# Farm: optionales Druckerbild, nur für die Werkstatt, nur echte Bilder, Datei verschwindet mit
+import base64, io  # noqa: E401, E402
+png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+pic = lambda: sql("SELECT image FROM printers WHERE id = ?", gross)[0][0]
+
+
+def save_pic(**extra):
+    return admin.post(f"/settings/printers/{gross}", data={"name": "Gross-Geheim", "bed_x": "300", "bed_y": "300",
+                      "bed_z": "300", "active": "1", **extra}, content_type="multipart/form-data").status_code
+
+
+assert save_pic(image=(io.BytesIO(b"<svg onload=alert(1)>"), "x.png")) == 400 and pic() is None
+assert save_pic(image=(io.BytesIO(png), "x.png")) == 302
+name = pic()
+path = os.path.join(A.IMAGES, name)
+assert os.path.exists(path) and admin.get(f"/printer-img/{name}").status_code == 200
+assert farmer.get(f"/printer-img/{name}").status_code == 403 and client().get(f"/printer-img/{name}").status_code != 200
+assert admin.get(f"/img/{name}").status_code == 404
+for url in ("/", "/stats", "/settings?tab=drucker"):
+    assert f"/printer-img/{name}" in admin.get(url).data.decode(), url
+assert "printer-img" not in farmer.get("/").data.decode()
+assert save_pic() == 302 and pic() == name, "ohne neues Bild bleibt es"
+assert save_pic(clear_image="1") == 302 and pic() is None and not os.path.exists(path)
+assert admin.post("/settings/printers", data={"name": "Bildchen", "image": (io.BytesIO(png), "y.png")},
+                  content_type="multipart/form-data").status_code == 302
+pid_, name = sql("SELECT id, image FROM printers WHERE name = 'Bildchen'")[0]
+assert name and admin.post(f"/settings/printers/{pid_}/delete").status_code == 302
+assert not os.path.exists(os.path.join(A.IMAGES, name))
+
 # Farm (SSO): Konto nur mit Einladung, Verknüpfen nur angemeldet, gesperrt bleibt draußen
 assert client().get("/sso/login").status_code == 404, "ohne Einrichtung abgeschaltet"
 assert "/sso/login" not in client().get("/").data.decode()

@@ -8,7 +8,8 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 
 ## What Farm adds
 - Up to **20 printers**, each with its own build volume
-- **Assign** requests, one queue per printer, filter and statistics per printer
+- **Assign** requests (also by **drag and drop** in the list), one queue per printer, filter and statistics per printer
+- Optional **picture** per printer
 - **Loaded colours** per printer, assignment by hand, as a suggestion or automatically (fits the bed, has the colour, shortest queue)
 - Friends only see their **position**, never printer names
 - **Sign-in with OpenID Connect** (e.g. Authentik) in addition to invite and password
@@ -50,6 +51,7 @@ Make a backup first. Use the same `data` folder and `.env`: the database is exte
 
 ## Known limitations
 - Only the default design uses the turquoise Farm colour; other designs keep their own colours (the “FARM” badge stays). App icons and e-mails are still orange.
+- Drag and drop needs a mouse; on touch devices assign inside the request.
 - The queue counts requests, not print time.
 - No printer control or live status.
 

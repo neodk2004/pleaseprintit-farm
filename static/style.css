@@ -672,3 +672,18 @@ textarea{min-height:8rem;resize:vertical;line-height:1.5;font-size:.92rem}
 [data-design=pop] .badge{box-shadow:inset 0 0 0 1.5px var(--edge)}
 [data-design=pop] #viewer{border:2px solid var(--edge);box-shadow:var(--shadow)}
 [data-design=terminal] #viewer,[data-design=zeitung] #viewer{border-color:var(--line-strong)}
+
+/* Farm: Aufträge auf Drucker ziehen (nur mit Maus sinnvoll) */
+.drop{position:sticky;top:var(--s2);z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}
+.drop .hint{flex-basis:100%;margin:0}
+.drop .drop-target{flex:1 1 9rem;padding:var(--s4) var(--s3);border:2px dashed var(--line);border-radius:var(--r);background:transparent;color:inherit;font:inherit;font-weight:600;opacity:1}
+.drop-target.over{border-style:solid;border-color:var(--signal);background:color-mix(in srgb,var(--signal) 18%,transparent)}
+.drop.dragging .drop-target:disabled{opacity:.3}
+li[draggable=true]{cursor:grab}
+@media (pointer:coarse){.drop{display:none}}
+.printer-pic{width:3.5rem;height:3.5rem;object-fit:cover;border-radius:var(--r-sm);flex:none}
+.drop-target .printer-pic{display:block;margin:0 auto var(--s2);pointer-events:none}
+.farm-stats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:var(--s3)}
+.farm-stats li{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2);padding:var(--s3);border:1px solid var(--line);border-radius:var(--r)}
+.farm-stats .mono{font-size:.82rem;color:var(--ink-2)}
+.printer-add>label:has(input[type=file]){flex-basis:100%}
