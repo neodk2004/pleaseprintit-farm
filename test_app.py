@@ -1,0 +1,1134 @@
+"""Selbsttest für Konten, Rechte, Status und Limits: python test_app.py (im App-Container)."""
+import io
+import os
+import re
+import sqlite3
+import struct
+import tempfile
+
+tmp = tempfile.mkdtemp()
+os.environ.update(SECRET_KEY="test", ADMIN_PASSWORD="adminpw", DB_PATH=os.path.join(tmp, "app.db"))
+import app as A  # noqa: E402
+
+STL = b"\0" * 80 + struct.pack("<I", 1) + struct.pack("<12fH", *[0.0] * 12, 0)
+
+
+def client():
+    return A.app.test_client()
+
+
+def login(c, name, pw):
+    return c.post("/login", data={"name": name, "password": pw})
+
+
+def token():
+    return sqlite3.connect(A.DB).execute(
+        "SELECT token FROM invites WHERE used_by IS NULL ORDER BY rowid DESC").fetchone()[0]
+
+
+admin = client()
+assert login(admin, "admin", "falsch").status_code == 401
+assert login(admin, "admin", "adminpw").status_code == 302
+
+# Ohne Konto: nichts erreichbar, Einladung nur mit gültigem Token
+anon = client()
+for path in ("/img/1.png", "/models/1/file"):
+    assert anon.get(path).status_code == 403, path
+for path in ("/new", "/entry/1", "/users"):   # Seiten → Login mit Rücksprung
+    r = anon.get(path)
+    assert r.status_code == 302 and "next=" in r.headers["Location"], path
+assert anon.post("/orders").status_code == 403
+assert anon.get("/invite/gibtsnicht").status_code == 404
+
+# Zwei Freunde per Einladung
+admin.post("/users/invite")
+t = token()
+anna, ben = client(), client()
+assert anna.post(f"/invite/{t}", data={"name": "admin", "password": "12345678"}).status_code == 400
+assert anna.post(f"/invite/{t}", data={"name": "anna", "password": "kurz"}).status_code == 400
+assert anna.post(f"/invite/{t}", data={"name": "anna", "password": "annapasswort"}).status_code == 302
+assert ben.post(f"/invite/{t}", data={"name": "ben", "password": "benpasswort"}).status_code == 404, "Einladung doppelt nutzbar"
+admin.post("/users/invite")
+assert ben.post(f"/invite/{token()}", data={"name": "ANNA", "password": "benpasswort"}).status_code == 400, "Name doppelt"
+assert ben.post(f"/invite/{token()}", data={"name": "ben", "password": "benpasswort"}).status_code == 302
+
+# Passwort gehasht gespeichert
+pw = sqlite3.connect(A.DB).execute("SELECT pw FROM users WHERE name = 'anna'").fetchone()[0]
+assert "annapasswort" not in pw and pw.startswith("scrypt:")
+assert login(client(), "anna", "annapasswort").status_code == 302
+# Rücksprung nach dem Login (Link aus der Status-Mail), aber nie auf fremde Seiten
+nx = client()
+assert nx.post("/login", data={"name": "anna", "password": "annapasswort", "next": "/entry/7"}).headers["Location"].endswith("/entry/7")
+for bad in ("//evil.example", "https://evil.example", "/\\evil.example"):
+    loc = client().post("/login", data={"name": "anna", "password": "annapasswort", "next": bad}).headers["Location"]
+    assert "evil" not in loc, bad
+assert 'name="next" value="/entry/7"' in client().get("/?next=/entry/7").data.decode()
+
+# Anna lädt hoch; Ben sieht davon nichts
+r = anna.post("/orders", data={"model": (io.BytesIO(STL), "teil.stl")}, content_type="multipart/form-data")
+assert r.status_code == 302
+anna_id = int(r.headers["Location"].rsplit("/", 1)[1])
+anna.post(f"/links/{anna_id}/image", data={"image": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\0" * 20), "v.png")},
+          content_type="multipart/form-data")
+assert anna.get(f"/entry/{anna_id}").status_code == 200
+assert anna.get(f"/models/{anna_id}/file").status_code == 200
+assert anna.get(f"/img/{anna_id}.png").status_code == 200
+for path in (f"/entry/{anna_id}", f"/models/{anna_id}/file", f"/img/{anna_id}.png"):
+    assert ben.get(path).status_code == 404, path
+assert b"teil" not in ben.get("/").data
+assert ben.post(f"/links/{anna_id}/image", data={"image": (io.BytesIO(b"\x89PNG\r\n\x1a\n"), "x.png")},
+                content_type="multipart/form-data").status_code == 404
+
+# Titel nachträglich ändern: Besitzerin ja, Fremde nein (404), leer nicht (400)
+assert anna.post(f"/links/{anna_id}/title", data={"title": "  Neuer Titel  "}).status_code == 302
+assert "Neuer Titel" in anna.get(f"/entry/{anna_id}").data.decode()
+assert ben.post(f"/links/{anna_id}/title", data={"title": "Hack"}).status_code == 404
+assert anna.post(f"/links/{anna_id}/title", data={"title": "  "}).status_code == 400
+assert "Neuer Titel" in anna.get(f"/entry/{anna_id}").data.decode()
+
+# GitHub-Link im Fuß: nur für die Werkstatt
+assert "github.com/neodk2004/pleaseprintit-farm" in admin.get("/").data.decode()
+assert "github.com" not in anna.get("/").data.decode()
+
+# Nur die Werkstatt: Download, Status, Freunde verwalten
+assert anna.get(f"/models/{anna_id}/file?download=1").status_code == 403
+assert anna.post(f"/entry/{anna_id}/status", data={"status": "gedruckt"}).status_code == 403
+assert anna.get("/users").status_code == 403
+assert admin.get(f"/models/{anna_id}/file?download=1").status_code == 200
+assert admin.post(f"/entry/{anna_id}/status", data={"status": "kaputt"}).status_code == 400
+assert admin.post(f"/entry/{anna_id}/status", data={"status": "geplant"}).status_code == 302
+assert b"geplant" in anna.get(f"/entry/{anna_id}").data
+
+# Filter in der Werkstatt
+home = admin.get("/?status=geplant&kind=file&q=teil").data.decode()
+assert "teil" in home and "anna" in home
+assert "teil" not in admin.get("/?status=gedruckt").data.decode()
+assert "teil" not in admin.get("/?kind=link").data.decode()
+
+# Limit offener Aufträge
+A.MAX_OPEN = 2
+assert ben.post("/orders", data={"url": "http://127.0.0.1/a"}).status_code == 302  # Vorschau blockiert, Auftrag ok
+assert ben.post("/orders", data={"url": "http://127.0.0.1/b"}).status_code == 302
+assert ben.post("/orders", data={"url": "http://127.0.0.1/c"}).status_code == 400
+assert admin.post("/orders", data={"url": "http://127.0.0.1/d"}).status_code == 302  # Werkstatt ohne Limit
+A.MAX_OPEN = 50
+assert A.MAX_OPEN == 50, "Standard-Limit 50"
+admin.post("/settings/bed", data={"max_open": "1"})   # einstellbar in Einstellungen → Werkstatt
+assert ben.post("/orders", data={"url": "http://127.0.0.1/e"}).status_code == 400, "Limit aus den Einstellungen"
+assert anna.post("/settings/bed", data={"max_open": "99"}).status_code == 403, "nur Werkstatt"
+admin.post("/settings/bed", data={"max_open": ""})   # leer = Standard
+
+# Speicherlimit
+A.MAX_STORAGE = len(STL) + 10
+assert anna.post("/orders", data={"model": (io.BytesIO(STL), "zwei.stl")},
+                 content_type="multipart/form-data").status_code == 400
+assert len(os.listdir(A.MODELS)) == 1, "abgelehnte Datei nicht gelöscht"
+
+# Gesperrter Freund ist sofort draußen
+anna_uid = sqlite3.connect(A.DB).execute("SELECT id FROM users WHERE name = 'anna'").fetchone()[0]
+admin.post(f"/users/{anna_uid}/toggle")
+assert anna.get("/new").status_code == 302   # gesperrt → zurück zum Login
+assert login(client(), "anna", "annapasswort").status_code == 401
+
+# Bremse gegen Passwort-Raten (gilt pro IP, auch für das richtige Passwort danach)
+A.FAILS.clear()
+c = client()
+for _ in range(A.MAX_FAILS):
+    assert login(c, "admin", "falsch").status_code == 401
+assert login(c, "admin", "adminpw").status_code == 429
+other = A.app.test_client()
+assert other.post("/login", data={"name": "admin", "password": "adminpw"},
+                  environ_base={"REMOTE_ADDR": "203.0.113.9"}).status_code == 302, "andere IP gesperrt"
+A.FAILS.clear()
+
+# Schutz-Header; Importmap trägt die passende Nonce
+r = admin.get(f"/entry/{anna_id}")
+csp = r.headers["Content-Security-Policy"]
+nonce = csp.split("'nonce-")[1].split("'")[0]
+assert f'nonce="{nonce}"' in r.data.decode() and "frame-ancestors 'none'" in csp
+assert "Strict-Transport-Security" not in r.headers   # lokal ohne HTTPS kein HSTS
+A.app.config["SESSION_COOKIE_SECURE"] = True
+assert "max-age" in admin.get("/").headers["Strict-Transport-Security"]
+A.app.config["SESSION_COOKIE_SECURE"] = False
+
+# --- Filamente, Farben, Druckbereich --------------------------------------
+A.MAX_STORAGE, A.MAX_OPEN = 500 * 1024 * 1024, 100
+con = sqlite3.connect(A.DB)
+assert ben.get("/settings").status_code == 403
+assert ben.post("/settings/filaments", data={"name": "PLA"}).status_code == 403
+admin.post("/settings/filaments", data={"name": "PLA"})
+admin.post("/settings/filaments", data={"name": "PLA"})          # doppelt → ignoriert
+for bad in ("pla", "Holz-Mix", ""):                              # nur Sorten aus der Liste, kein Freitext
+    assert admin.post("/settings/filaments", data={"name": bad}).status_code == 400, bad
+assert con.execute("SELECT density FROM filaments WHERE name = 'PLA'").fetchone()[0] == 1.24, "Dichte vorausgefüllt"
+page = admin.get("/settings?tab=filamente").data.decode()
+assert "<option>PETG</option>" in page and "<option>PLA</option>" not in page, "nur noch fehlende Sorten"
+assert '<select name="name" required' in page and "Neues Filament" not in page, "Auswahl statt Freitext"
+fid = con.execute("SELECT id FROM filaments WHERE name = 'PLA'").fetchone()[0]
+assert con.execute("SELECT COUNT(*) FROM filaments").fetchone()[0] == 1
+assert admin.post(f"/settings/filaments/{fid}/colors", data={"name": "Rot", "hex": "red"}).status_code == 400
+assert admin.post(f"/settings/filaments/{fid}/colors", data={"name": "Random", "hex": "#000000"}).status_code == 400
+assert admin.post(f"/settings/filaments/{fid}/colors", data={"name": "Rot", "hex": "#FF0000"}).status_code == 302
+cid = con.execute("SELECT id FROM colors WHERE name = 'Rot'").fetchone()[0]
+page = ben.get("/new").data.decode()
+assert f'value="r:{fid}"' in page and f'value="c:{cid}"' in page and "Random" in page
+
+# Auswahl ist Pflicht, sobald Filamente existieren
+assert ben.post("/orders", data={"url": "http://127.0.0.1/x"}).status_code == 400
+assert ben.post("/orders", data={"url": "http://127.0.0.1/x", "choice": "c:999"}).status_code == 400
+r = ben.post("/orders", data={"url": "http://127.0.0.1/rot", "choice": f"c:{cid}"})
+rot_id = int(r.headers["Location"].rsplit("/", 1)[1])
+r = ben.post("/orders", data={"url": "http://127.0.0.1/zufall", "choice": f"r:{fid}"})
+zufall_id = int(r.headers["Location"].rsplit("/", 1)[1])
+assert con.execute("SELECT filament, color, color_hex FROM links WHERE id = ?", (rot_id,)).fetchone() == ("PLA", "Rot", "#ff0000")
+assert con.execute("SELECT color, color_hex FROM links WHERE id = ?", (zufall_id,)).fetchone() == ("Random", None)
+# Entweder Link oder Datei
+assert ben.post("/orders", data={"choice": f"r:{fid}"}).status_code == 400
+assert ben.post("/orders", data={"url": "http://127.0.0.1/y", "choice": f"r:{fid}",
+                                 "model": (io.BytesIO(STL), "a.stl")}, content_type="multipart/form-data").status_code == 400
+
+# Farbe löschen: alter Auftrag behält seine Angabe
+admin.post(f"/settings/colors/{cid}/delete")
+assert b"Rot" in admin.get(f"/entry/{rot_id}").data
+admin.post(f"/settings/filaments/{fid}/delete")
+assert con.execute("SELECT COUNT(*) FROM colors").fetchone()[0] == 0
+
+# Druckbereich: Freund wird bei zu großen Maßen abgewiesen, Drehen zählt, Werkstatt darf trotzdem
+assert ben.post("/settings/bed", data={"bed_x": "256"}).status_code == 403
+assert admin.post("/settings/bed", data={"bed_x": "abc"}).status_code == 400
+admin.post("/settings/bed", data={"bed_x": "256", "bed_y": "256,5", "bed_z": "200"})
+assert A.bed(sqlite3.connect(A.DB)) == (256.0, 256.5, 200.0)
+big = {"url": "http://127.0.0.1/big", "dims_x": "100", "dims_y": "50", "dims_z": "250"}  # 250 hoch > 200, liegend ok
+assert ben.post("/orders", data=big).status_code == 302, "gedreht passt es"
+big.update(dims_x="300", dims_y="300")
+assert ben.post("/orders", data=big).status_code == 400
+assert admin.post("/orders", data=big).status_code == 302
+assert con.execute("SELECT dims FROM links ORDER BY id DESC").fetchone()[0] == "300 × 300 × 250"
+# --- Datei nachträglich hinterlegen, Ablehnungsgrund, Kosten ---------------
+CUBE = b"\0" * 80 + struct.pack("<I", 12) + b"".join(struct.pack("<12fH", 0, 0, 0, *a, *b, *c, 0) for a, b, c in [
+    ((0, 0, 0), (10, 10, 0), (10, 0, 0)), ((0, 0, 0), (0, 10, 0), (10, 10, 0)), ((0, 0, 10), (10, 0, 10), (10, 10, 10)),
+    ((0, 0, 10), (10, 10, 10), (0, 10, 10)), ((0, 0, 0), (10, 0, 0), (10, 0, 10)), ((0, 0, 0), (10, 0, 10), (0, 0, 10)),
+    ((10, 0, 0), (10, 10, 0), (10, 10, 10)), ((10, 0, 0), (10, 10, 10), (10, 0, 10)),
+    ((10, 10, 0), (0, 10, 0), (0, 10, 10)), ((10, 10, 0), (0, 10, 10), (10, 10, 10)),
+    ((0, 10, 0), (0, 0, 0), (0, 0, 10)), ((0, 10, 0), (0, 0, 10), (0, 10, 10))])
+admin.post("/settings/filaments", data={"name": "PETG"})
+pid = con.execute("SELECT id FROM filaments WHERE name = 'PETG'").fetchone()[0]
+assert ben.post(f"/settings/filaments/{pid}/price", data={"price_kg": "20"}).status_code == 403
+assert admin.post(f"/settings/filaments/{pid}/price", data={"price_kg": "abc"}).status_code == 400
+admin.post(f"/settings/filaments/{pid}/price", data={"price_kg": "20", "density": "1,27"})
+assert con.execute("SELECT price_kg, density FROM filaments WHERE id = ?", (pid,)).fetchone() == (20, 1.27)
+admin.post("/settings/bed", data={"fill": "100"})
+assert A.bed(sqlite3.connect(A.DB)) == (256.0, 256.5, 200.0), "Materialanteil löscht Druckbereich"
+r = ben.post("/orders", data={"url": "http://127.0.0.1/wuerfel", "choice": f"r:{pid}"})
+w_id = int(r.headers["Location"].rsplit("/", 1)[1])
+cube = lambda: {"model": (io.BytesIO(CUBE), "wuerfel.stl")}  # noqa: E731
+assert ben.post(f"/entry/{w_id}/model", data=cube(), content_type="multipart/form-data").status_code == 403
+assert admin.post(f"/entry/{w_id}/model", data={"model": (io.BytesIO(b"kein stl"), "x.stl")},
+                  content_type="multipart/form-data").status_code == 400
+assert admin.post(f"/entry/{w_id}/model", data=cube(), content_type="multipart/form-data").status_code == 302
+page = ben.get(f"/entry/{w_id}").data.decode()
+assert "1 g" in page and "0,03 €" in page and "127.0.0.1/wuerfel" in page   # 1 cm³ × 1,27 × 100 % × 20 €/kg
+old = con.execute("SELECT file FROM links WHERE id = ?", (w_id,)).fetchone()[0]
+admin.post(f"/entry/{w_id}/model", data=cube(), content_type="multipart/form-data")
+assert not os.path.exists(os.path.join(A.MODELS, old)), "alte Datei nicht gelöscht"
+# „Für dich gedruckt“: zählt nur Gedrucktes, Freund im Profil, Werkstatt in der Freundesliste
+assert "0,03 €" not in ben.get("/me").data.decode()
+was = con.execute("SELECT status FROM links WHERE id = ?", (w_id,)).fetchone()[0]
+con.execute("UPDATE links SET status = 'gedruckt' WHERE id = ?", (w_id,)); con.commit()
+assert "0,03 €" in ben.get("/me").data.decode() and "0,03 €" in admin.get("/users").data.decode()
+con.execute("UPDATE links SET status = ? WHERE id = ?", (was, w_id)); con.commit()
+
+admin.post(f"/entry/{w_id}/status", data={"status": "abgelehnt", "reason": "Zu komplex"})
+page = ben.get(f"/entry/{w_id}").data.decode()
+assert A.REASONS["Zu komplex"].split(" – ")[0] in page, "Freund liest den ausformulierten Satz"
+# Ein-Klick-Ablehnung: Status aus der Adresse, Vorlage gewinnt vor Freitext
+admin.post(f"/entry/{w_id}/status", data={"status": "geplant"})
+admin.post(f"/entry/{w_id}/status?status=abgelehnt", data={"reason": "Modell fehlerhaft", "free": "egal"})
+assert con.execute("SELECT status, reason FROM links WHERE id = ?", (w_id,)).fetchone() == ("abgelehnt", "Modell fehlerhaft")
+admin.post(f"/entry/{w_id}/status?status=abgelehnt", data={"reason": "", "free": "Ruf mich kurz an"})
+assert con.execute("SELECT reason FROM links WHERE id = ?", (w_id,)).fetchone()[0] == "Ruf mich kurz an"
+assert "Ruf mich kurz an" in ben.get(f"/entry/{w_id}").data.decode(), "Freitext unverändert"
+assert ben.post(f"/entry/{w_id}/status?status=abgelehnt", data={"reason": "Zu komplex"}).status_code == 403
+admin.post(f"/entry/{w_id}/status", data={"status": "abgelehnt", "reason": "Zu komplex"})
+admin.post(f"/entry/{w_id}/status", data={"status": "geplant", "reason": "Zu komplex"})
+assert con.execute("SELECT reason FROM links WHERE id = ?", (w_id,)).fetchone()[0] is None
+# --- Ablauf, Profil-E-Mail, Status-Mails ------------------------------------
+flow = [s for s, in con.execute("SELECT status FROM status_log WHERE link_id = ? ORDER BY rowid", (w_id,))]
+assert flow == ["neu", "abgelehnt", "geplant", "abgelehnt", "geplant"], flow
+admin.post(f"/entry/{w_id}/status", data={"status": "geplant"})   # unverändert → kein neuer Eintrag
+assert con.execute("SELECT COUNT(*) FROM status_log WHERE link_id = ?", (w_id,)).fetchone()[0] == 5
+page = ben.get(f"/entry/{w_id}").data.decode()
+assert "Eingereicht" in page and "Gedruckt" in page
+
+assert admin.get("/me").status_code == 302, "Werkstatt hat kein Profil"
+assert ben.get("/me").status_code == 200
+assert ben.post("/me", data={"email": "kein-mail"}).status_code == 400
+assert ben.post("/me", data={"email": "ben@example.org"}).status_code == 200
+assert con.execute("SELECT email FROM users WHERE name = 'ben'").fetchone()[0] == "ben@example.org"
+
+sent = []
+A.mail.send = A.mail.send_now = lambda m: sent.append(m)   # statt Hintergrund-Versand mitschreiben
+admin.post(f"/entry/{w_id}/status", data={"status": "gedruckt"})
+assert not sent, "ohne SMTP_HOST darf nichts verschickt werden"
+os.environ["SMTP_HOST"] = "smtp.example.org"
+assert ben.post("/me/test").status_code == 200 and len(sent) == 1
+admin.post(f"/entry/{w_id}/status", data={"status": "abgelehnt", "reason": "Zu komplex"})
+m = sent[-1]
+assert m["To"] == "ben@example.org" and "Abgelehnt" in m["Subject"] and "\n" not in m["Subject"]
+html = m.get_body(("html",)).get_content()
+friendly = A.REASONS["Zu komplex"].split(" – ")[0]
+assert friendly in html and "cid:" in html and "/entry/" in html
+assert friendly in m.get_body(("plain",)).get_content()
+ben.post("/me", data={"email": ""})
+admin.post(f"/entry/{w_id}/status", data={"status": "neu"})
+assert len(sent) == 2, "nach Löschen der Adresse keine Mails mehr"
+# Mail an die Werkstatt bei neuem Auftrag eines Freundes
+order = {"url": "https://www.printables.com/model/1", "title": "Haken", "choice": f"r:{pid}"}
+seen_creds = []
+def fake_preview(url, creds=None):   # kein Netzabruf im Test
+    seen_creds.append(creds)
+    return {"error": None, "title": None, "site": None, "image": None}
+real_preview, A.preview = A.preview, fake_preview
+ben.post("/orders", data=order)
+assert len(sent) == 2, "ohne Adresse keine Werkstatt-Mail"
+assert ben.post("/settings/notify", data={"notify_email": "x@example.de"}).status_code == 403
+assert admin.post("/settings/notify", data={"notify_email": "kaputt"}).status_code == 400
+assert admin.post("/settings/notify", data={"notify_email": "werkstatt@example.de"}).headers["Location"].endswith("tab=meldungen")
+assert 'value="werkstatt@example.de"' in admin.get("/settings?tab=meldungen").data.decode()
+ben.post("/orders", data=order)
+m = sent[-1]
+assert len(sent) == 3 and m["To"] == "werkstatt@example.de" and "ben" in m["Subject"] and "Haken" in m["Subject"]
+assert "/entry/" in m.get_body(("plain",)).get_content() and "PETG" in m.get_body(("html",)).get_content()
+admin.post("/orders", data=order)
+assert len(sent) == 3, "eigene Aufträge der Werkstatt lösen keine Mail aus"
+# eigenes Bild beim Einreichen (Seite sperrt den Abruf): Bild landet am Auftrag, kaputte Datei wird still ignoriert
+ben.post("/orders", data={**order, "image": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\0" * 20), "v.png")})
+assert con.execute("SELECT image FROM links ORDER BY id DESC LIMIT 1").fetchone()[0].endswith(".png"), "eigenes Bild gespeichert"
+ben.post("/orders", data={**order, "image": (io.BytesIO(b"kein bild"), "x.png")})
+assert con.execute("SELECT image FROM links ORDER BY id DESC LIMIT 1").fetchone()[0] is None, "kaputtes Bild ignoriert"
+# Zugänge für Link-Vorschauen: nur Werkstatt, verschlüsselt gespeichert, nie wieder angezeigt, .env hat Vorrang
+assert ben.post("/settings/previews", data={"THINGIVERSE_TOKEN": "x"}).status_code == 403
+admin.post("/settings/previews", data={"THINGIVERSE_TOKEN": " tok-123 ", "CULTS3D_USER": "nick", "CULTS3D_KEY": "key-456"})
+raw = con.execute("SELECT value FROM settings WHERE key = 'secret:THINGIVERSE_TOKEN'").fetchone()[0]
+assert raw and "tok-123" not in raw, "nur verschlüsselt in der Datenbank"
+assert A.secret_state(con, "THINGIVERSE_TOKEN") == ("tok-123", "db")
+page = admin.get("/settings?tab=verbindungen").data.decode()
+assert "tok-123" not in page and "key-456" not in page and "✓ gesetzt" in page, "wird nie wieder angezeigt"
+ben.post("/orders", data=order)
+assert seen_creds[-1] == {"THINGIVERSE_TOKEN": "tok-123", "CULTS3D_USER": "nick", "CULTS3D_KEY": "key-456"}, "Zugänge gehen an die Vorschau"
+admin.post("/settings/previews", data={"THINGIVERSE_TOKEN": "", "CULTS3D_KEY": "neu-789"})
+assert A.secret_state(con, "THINGIVERSE_TOKEN")[0] == "tok-123", "leeres Feld lässt den Wert unverändert"
+assert A.secret_state(con, "CULTS3D_KEY")[0] == "neu-789"
+os.environ["CULTS3D_USER"] = "aus-env"
+assert A.secret_state(con, "CULTS3D_USER") == ("aus-env", "env"), ".env hat Vorrang"
+del os.environ["CULTS3D_USER"]
+con.execute("UPDATE settings SET value = 'kaputt' WHERE key = 'secret:CULTS3D_KEY'"); con.commit()
+assert A.secret_state(con, "CULTS3D_KEY") == ("", "broken"), "unlesbar (SECRET_KEY geändert) → leer statt Absturz"
+admin.post("/settings/previews", data={"clear_THINGIVERSE_TOKEN": "1", "clear_CULTS3D_KEY": "1", "clear_CULTS3D_USER": "1"})
+assert A.preview_creds(con) == {"THINGIVERSE_TOKEN": "", "CULTS3D_USER": "", "CULTS3D_KEY": ""}, "Entfernen löscht"
+sent.pop(), sent.pop()   # die zwei Test-Werkstatt-Mails zählen nicht für die folgenden Zähler
+# Rückfragen: Freund → Mail an die Werkstatt, Werkstatt → Mail an den Freund; fremde Aufträge tabu
+k_id = con.execute("SELECT MAX(id) FROM links WHERE user_id = (SELECT id FROM users WHERE name = 'ben')").fetchone()[0]
+assert anna.post(f"/entry/{k_id}/comment", data={"text": "fremd"}).status_code in (403, 404), "anna ist hier gesperrt"
+assert ben.post(f"/entry/{k_id}/comment", data={"text": "Geht das <b>in Schwarz</b>?"}).status_code == 302
+assert sent[-1]["To"] == "werkstatt@example.de" and "Kommentar" in sent[-1]["Subject"]
+assert "in Schwarz" in sent[-1].get_body(("plain",)).get_content()
+ben.post("/me", data={"email": "ben@example.org"})
+admin.post(f"/entry/{k_id}/comment", data={"text": "Klar!"})
+assert sent[-1]["To"] == "ben@example.org" and "Klar!" in sent[-1].get_body(("html",)).get_content()
+page = ben.get(f"/entry/{k_id}").data.decode()
+assert "&lt;b&gt;in Schwarz" in page and "Klar!" in page, "Kommentare sichtbar und escaped"
+n = len(sent)
+ben.post(f"/entry/{k_id}/comment", data={"text": "   "})
+assert len(sent) == n and con.execute("SELECT COUNT(*) FROM comments WHERE link_id = ?", (k_id,)).fetchone()[0] == 2
+# Interne Notiz: nur Werkstatt
+assert ben.post(f"/entry/{k_id}/note", data={"note": "x"}).status_code == 403
+admin.post(f"/entry/{k_id}/note", data={"note": "Platte 2"})
+assert "Platte 2" in admin.get(f"/entry/{k_id}").data.decode() and "Platte 2" not in ben.get(f"/entry/{k_id}").data.decode()
+# Mails pausieren: Adresse bleibt, aber nichts geht raus (beide Seiten)
+ben.post("/me", data={"email": "ben@example.org", "mute": "1"})
+admin.post("/settings/notify", data={"notify_email": "werkstatt@example.de", "mute": "1"})
+n = len(sent)
+admin.post(f"/entry/{k_id}/comment", data={"text": "Still?"})
+admin.post(f"/entry/{k_id}/status", data={"status": "geplant"})
+ben.post(f"/entry/{k_id}/comment", data={"text": "Ja"})
+assert len(sent) == n, "pausiert → keine Mails"
+assert 'name="mute" value="1" checked' in ben.get("/me").data.decode()
+assert 'name="mute" value="1" checked' in admin.get("/settings?tab=meldungen").data.decode()
+assert con.execute("SELECT email FROM users WHERE name = 'ben'").fetchone()[0] == "ben@example.org"
+ben.post("/me", data={"email": "ben@example.org"})
+admin.post(f"/entry/{k_id}/comment", data={"text": "Wieder da"})
+assert len(sent) == n + 1, "ohne Haken wieder Mails"
+# Platz in der Warteschlange: Geplantes zuerst, dann Neues der Reihe nach; erledigt → kein Platz
+import re  # noqa: E402
+def place(c, i):
+    m = re.search(r"Platz (\d+) in der Warteschlange", c.get(f"/entry/{i}").data.decode())
+    return int(m.group(1)) if m else None
+r = ben.post("/orders", data={"model": (io.BytesIO(CUBE), "nochmal.stl"), "choice": f"r:{pid}"}, content_type="multipart/form-data")
+q1 = int(r.headers["Location"].rsplit("/", 1)[1])
+open_ = con.execute("SELECT COUNT(*) FROM links WHERE status IN ('neu', 'geplant') AND COALESCE(archived, '') = ''").fetchone()[0]
+assert place(ben, q1) == open_, "neuester Auftrag steht hinten"
+assert place(ben, k_id) < place(ben, q1)
+admin.post(f"/entry/{q1}/status", data={"status": "geplant"})
+assert place(ben, q1) <= con.execute("SELECT COUNT(*) FROM links WHERE status = 'geplant' AND COALESCE(archived, '') = ''").fetchone()[0]
+# Foto vom fertigen Druck: nur Werkstatt lädt hoch, Freund sieht es und bekommt es mit der Gedruckt-Mail
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 20
+assert ben.post(f"/entry/{q1}/photo", data={"photo": (io.BytesIO(PNG), "f.png")}, content_type="multipart/form-data").status_code == 403
+assert admin.post(f"/entry/{q1}/photo", data={"photo": (io.BytesIO(b"kein bild"), "f.png")}, content_type="multipart/form-data").status_code == 400
+admin.post(f"/entry/{q1}/photo", data={"photo": (io.BytesIO(PNG), "f.png")}, content_type="multipart/form-data")
+photo = con.execute("SELECT photo FROM links WHERE id = ?", (q1,)).fetchone()[0]
+assert photo and ben.get(f"/img/{photo}").data == PNG and anon.get(f"/img/{photo}").status_code == 403
+admin.post(f"/entry/{q1}/photo", data={"photo": (io.BytesIO(PNG), "g.png")}, content_type="multipart/form-data")
+assert not os.path.exists(os.path.join(A.IMAGES, photo)), "altes Foto wird ersetzt, nicht liegen gelassen"
+assert place(ben, q1) is not None and 'Nochmal drucken' not in ben.get(f"/entry/{q1}").data.decode()
+admin.post(f"/entry/{q1}/status", data={"status": "gedruckt"})
+att = [p for p in sent[-1].iter_attachments()]
+assert len(att) == 1 and att[0].get_content_type() == "image/png", "Foto hängt an der Gedruckt-Mail"
+assert place(ben, q1) is None
+# Nochmal drucken: nur eigener, gedruckter Auftrag; Datei wird kopiert (nicht verschoben)
+assert admin.post(f"/entry/{q1}/repeat", data={"qty": "1"}).status_code == 400, "nicht der Besitzer"
+assert ben.post(f"/entry/{k_id}/repeat", data={"qty": "1"}).status_code == 400, "noch nicht gedruckt"
+r = ben.post(f"/entry/{q1}/repeat", data={"qty": "2"})
+q2 = int(r.headers["Location"].rsplit("/", 1)[1])
+old, new = (A.db().execute("SELECT * FROM links WHERE id = ?", (i,)).fetchone() for i in (q1, q2))
+assert new["status"] == "neu" and new["qty"] == 2 and new["title"] == old["title"] and new["file"] != old["file"]
+assert all(os.path.exists(os.path.join(A.MODELS, x["file"])) for x in (old, new))
+assert ben.get(f"/models/{q2}/file").data == CUBE and new["filament"] == old["filament"]
+ben.post("/me", data={"email": ""})
+admin.post("/settings/notify", data={"notify_email": ""})
+# --- Push-Nachricht an die Werkstatt über ntfy ------------------------------
+import json  # noqa: E402
+assert A.ntfy.split("https://ntfy.example.org/druck") == ("https://ntfy.example.org/", "druck")
+assert A.ntfy.split("http://192.168.1.5:8081/ntfy/werk_statt/") == ("http://192.168.1.5:8081/ntfy/", "werk_statt"), "Heimnetz und Unterpfad"
+for bad in ("ftp://x.org/a", "https://x.org/", "https://x.org/a b", "https://u:p@x.org/a", "https://x.org/a?x=1", "https://x.org:99999/a", "druck"):
+    assert A.ntfy.split(bad) is None, bad
+req = A.ntfy.request("https://ntfy.example.org/druck", "tk_abc", {"title": "Größer 🖨"})
+assert req.full_url == "https://ntfy.example.org/" and req.get_header("Authorization") == "Bearer tk_abc"
+assert json.loads(req.data) == {"topic": "druck", "title": "Größer 🖨"}, "JSON an die Server-Adresse, Umlaute kein Problem"
+assert A.ntfy.request("https://n.org/a", "ich:geheim", {}).get_header("Authorization") == "Basic aWNoOmdlaGVpbQ=="
+assert A.ntfy.request("https://n.org/a", "", {}).get_header("Authorization") is None
+assert A.ntfy.send_now("kaputt", "", {}) == "invalid url"
+assert A.ntfy._NoRedirect().redirect_request() is None, "keine Weiterleitung (Token bleibt beim eingetragenen Server)"
+pushed = []
+A.ntfy.send = lambda url, tok, msg: pushed.append((url, tok, msg))
+ntfy_answer = [None]
+A.ntfy.send_now = lambda url, tok, msg: pushed.append((url, tok, msg)) or ntfy_answer[0]
+upload = lambda: {"model": (io.BytesIO(CUBE), "push.stl"), "choice": f"r:{pid}", "qty": "2"}
+ben.post("/orders", data=upload(), content_type="multipart/form-data")
+assert not pushed, "ohne Thema keine Push-Nachricht"
+assert ben.post("/settings/ntfy", data={"ntfy_url": "https://ntfy.example.org/druck"}).status_code == 403
+assert ben.post("/settings/ntfy/test").status_code == 403
+assert admin.post("/settings/ntfy/test").status_code == 400, "Test ohne Thema geht nicht"
+assert admin.post("/settings/ntfy", data={"ntfy_url": "https://ntfy.example.org/"}).status_code == 400
+r = admin.post("/settings/ntfy", data={"ntfy_url": " https://ntfy.example.org/druck ", "ntfy_token": "tk_geheim"})
+assert r.headers["Location"].endswith("tab=meldungen#ntfy")
+raw = con.execute("SELECT value FROM settings WHERE key = 'secret:NTFY_TOKEN'").fetchone()[0]
+assert raw and "tk_geheim" not in raw, "Zugang nur verschlüsselt in der Datenbank"
+page = admin.get("/settings?tab=meldungen").data.decode()
+assert 'value="https://ntfy.example.org/druck"' in page and "tk_geheim" not in page and "Testnachricht senden" in page
+ben.post("/orders", data=upload(), content_type="multipart/form-data")
+url, tok, msg = pushed[-1]
+assert (url, tok) == ("https://ntfy.example.org/druck", "tk_geheim") and len(pushed) == 1
+assert msg["title"] == "Neuer Druckwunsch von ben" and "push" in msg["message"] and "Stückzahl: 2" in msg["message"]
+assert msg["click"].endswith(f"/entry/{con.execute('SELECT MAX(id) FROM links').fetchone()[0]}") and msg["tags"] == ["printer"]
+admin.post("/orders", data=upload(), content_type="multipart/form-data")
+assert len(pushed) == 1, "eigene Aufträge der Werkstatt lösen keine Push-Nachricht aus"
+ben.post(f"/entry/{k_id}/comment", data={"text": "Geht auch Rot?"})
+assert pushed[-1][2]["title"] == "Neuer Kommentar von ben" and "Geht auch Rot?" in pushed[-1][2]["message"]
+assert pushed[-1][2]["tags"] == ["speech_balloon"] and len(pushed) == 2
+admin.post(f"/entry/{k_id}/comment", data={"text": "Ja"})
+assert len(pushed) == 2, "Antwort der Werkstatt geht nicht an die Werkstatt"
+en = client(); login(en, "admin", "adminpw"); en.post("/lang", data={"lang": "en"})
+en.post("/settings/ntfy", data={"ntfy_url": "https://ntfy.example.org/druck"})
+ben.post(f"/entry/{k_id}/comment", data={"text": "Danke"})
+assert pushed[-1][2]["title"] == "New comment from ben", "Sprache wie beim Einrichten"
+assert pushed[-1][1] == "tk_geheim", "leeres Feld lässt den Zugang unverändert"
+assert "Danke" in pushed[-1][2]["message"] and "tk_geheim" not in str(pushed[-1][2])
+# Testnachricht: sofort, Ergebnis steht direkt in der Karte
+r = admin.post("/settings/ntfy/test")
+assert r.status_code == 200 and "Testnachricht ist raus." in r.data.decode() and pushed[-1][2]["title"] == "Testnachricht von PleasePrintit"
+ntfy_answer[0] = "HTTP Error 403: Forbidden"
+r = admin.post("/settings/ntfy/test")
+assert r.status_code == 502 and "HTTP Error 403: Forbidden" in r.data.decode()
+# Pausieren und Entfernen
+n = len(pushed)
+admin.post("/settings/ntfy", data={"ntfy_url": "https://ntfy.example.org/druck", "mute": "1", "clear_token": "1"})
+ben.post(f"/entry/{k_id}/comment", data={"text": "Still"})
+assert len(pushed) == n, "pausiert → keine Push-Nachricht"
+assert A.secret_state(con, "NTFY_TOKEN") == ("", "") and 'name="mute" value="1" checked' in admin.get("/settings?tab=meldungen").data.decode()
+os.environ["NTFY_TOKEN"] = "aus-env"
+admin.post("/settings/ntfy", data={"ntfy_url": "https://ntfy.example.org/druck"})
+ben.post(f"/entry/{k_id}/comment", data={"text": "Laut"})
+assert pushed[-1][1] == "aus-env", ".env hat Vorrang"
+assert "(in der .env gesetzt, dort ändern)" in admin.get("/settings?tab=meldungen").data.decode()
+del os.environ["NTFY_TOKEN"]
+admin.post("/settings/ntfy", data={"ntfy_url": ""})
+n = len(pushed)
+ben.post(f"/entry/{k_id}/comment", data={"text": "Weg"})
+assert len(pushed) == n, "leeres Thema → aus"
+A.preview = real_preview
+del os.environ["SMTP_HOST"]
+# --- Stückzahl und Neu-Einreichen mit anderem Filament ----------------------
+admin.post("/settings/bed", data={"bed_x": "", "bed_y": "", "bed_z": ""})
+r = ben.post("/orders", data={"model": (io.BytesIO(CUBE), "drei.stl"), "choice": f"r:{pid}", "qty": "3"},
+             content_type="multipart/form-data")
+q_id = int(r.headers["Location"].rsplit("/", 1)[1])
+page = ben.get(f"/entry/{q_id}").data.decode()
+assert "3 Stück" in page and "≈ 4 g" in page and "0,08 €" in page, "3 × 1,27 g × 20 €/kg"
+for bad, want in (("0", 1), ("999", A.MAX_QTY), ("abc", 1)):
+    r = ben.post("/orders", data={"url": "http://127.0.0.1/q", "choice": f"r:{pid}", "qty": bad})
+    assert con.execute("SELECT qty FROM links ORDER BY id DESC").fetchone()[0] == want, bad
+
+f_before = set(os.listdir(A.MODELS))
+assert ben.post(f"/entry/{q_id}/resubmit", data={"choice": f"r:{pid}"}).status_code == 400, "nur bei Filament-Grund"
+admin.post(f"/entry/{q_id}/status?status=abgelehnt", data={"reason": "Filament nicht vorrätig"})
+assert "Mit anderem Filament neu einreichen" in ben.get(f"/entry/{q_id}").data.decode()
+assert anna.post(f"/entry/{q_id}/resubmit", data={"choice": f"r:{pid}"}).status_code in (403, 404), "fremd"
+assert ben.post(f"/entry/{q_id}/resubmit", data={"choice": "c:999"}).status_code == 400
+r = ben.post(f"/entry/{q_id}/resubmit", data={"choice": f"r:{pid}", "qty": "2"})
+n_id = int(r.headers["Location"].rsplit("/", 1)[1])
+old, new = (con.execute("SELECT * FROM links WHERE id = ?", (i,)).fetchone() for i in (q_id, n_id))
+assert n_id > q_id and new[0] == n_id
+row = lambda i: dict(zip([c[1] for c in con.execute("PRAGMA table_info(links)")], con.execute("SELECT * FROM links WHERE id = ?", (i,)).fetchone()))  # noqa: E731
+o, n = row(q_id), row(n_id)
+assert o["successor"] == n_id and o["file"] is None and o["size"] == 0
+assert n["file"] and n["status"] == "neu" and n["qty"] == 2 and n["user_id"] == o["user_id"] and n["volume"] == o["volume"]
+assert set(os.listdir(A.MODELS)) == f_before, "Datei verschoben, nicht kopiert"
+assert ben.get(f"/models/{n_id}/file").status_code == 200
+assert ben.post(f"/entry/{q_id}/resubmit", data={"choice": f"r:{pid}"}).status_code == 400, "nur einmal"
+assert f"#{n_id:04d}" in ben.get(f"/entry/{q_id}").data.decode()
+# --- Impressum / Datenschutz: öffentlich lesbar, nur Werkstatt schreibt, Impressum verschleiert ---
+import base64, json  # noqa: E401,E402
+anon = client()
+assert anon.get("/impressum").status_code == 200 and anon.get("/datenschutz").status_code == 200
+assert anon.get("/agb").status_code in (403, 404)
+assert 'href="/impressum"' in anon.get("/").data.decode(), "Link auf der Anmeldeseite"
+assert 'name="robots" content="noindex' in anon.get("/").data.decode()
+assert "Disallow: /" in anon.get("/robots.txt").data.decode()
+assert ben.post("/settings/legal", data={"imp_name": "x"}).status_code == 403
+assert admin.post("/settings/legal", data={"imp_name": "Max Muster", "imp_email": "kaputt"}).status_code == 400
+admin.post("/settings/legal", data={"imp_name": "Max Muster", "imp_street": "Musterweg 1", "imp_city": "12345 Musterstadt",
+                                    "imp_email": "max@example.de", "imp_phone": "",
+                                    "datenschutz": A.DATENSCHUTZ_TEMPLATE})
+page = anon.get("/impressum").data.decode()
+for secret in ("Max Muster", "Musterweg", "max@example.de", "@example"):
+    assert secret not in page, f"{secret} steht lesbar im HTML"
+blob = page.split('data-blob="')[1].split('"')[0]
+assert json.loads(base64.b64decode(blob[::-1]))["imp_name"] == "Max Muster", "Browser kann es zusammensetzen"
+assert A.text_setting(sqlite3.connect(A.DB), "datenschutz") == "", "unveränderte Vorlage wird nicht veröffentlicht"
+admin.post("/settings/legal", data={"imp_name": "Max Muster", "datenschutz": "Eigener Text <b>"})
+assert "Eigener Text &lt;b&gt;" in anon.get("/datenschutz").data.decode()
+assert 'href="/datenschutz"' in admin.get("/new").data.decode(), "Link in der Fußzeile"
+# --- Kurze Einladungscodes ----------------------------------------------------
+A.FAILS.clear()
+admin.post("/users/invite")
+t = token()
+assert len(t) == 5 and set(t) <= set(A.INVITE_ALPHABET), t
+assert client().get(f"/invite/{t.upper()}").status_code == 200, "Groß/Klein egal"
+A.FAILS.clear()
+guess = client()
+for _ in range(A.MAX_FAILS):
+    assert guess.get("/invite/zzzzz").status_code == 404
+assert guess.get(f"/invite/{t}").status_code == 429, "Raten wird gebremst"
+A.FAILS.clear()
+# --- Passwort vergessen ------------------------------------------------------
+A.FAILS.clear()
+assert 'href="/forgot"' in client().get("/").data.decode()
+assert client().get("/forgot").status_code == 200
+uid = con.execute("SELECT id FROM users WHERE name = 'ben'").fetchone()[0]
+con.execute("UPDATE users SET email = 'ben@example.org' WHERE id = ?", (uid,)); con.commit()
+os.environ["SMTP_HOST"] = "smtp.example.org"
+sent.clear()
+same = {client().post("/forgot", data={"who": w}).data.decode().count("ok-msg") for w in ("ben", "niemand", "anna")}
+assert same == {1}, "gleiche Antwort, egal ob es das Konto gibt"
+assert len(sent) == 1 and sent[0]["To"] == "ben@example.org", "nur Ben (aktiv + Adresse) bekommt Mail"
+link = sent[0].get_body(("plain",)).get_content().split("/reset/")[1].split()[0]
+assert len(link) == 5
+r = client().get(f"/reset/{link}"); assert r.status_code == 200 and "ben" in r.data.decode()
+assert client().post(f"/reset/{link}", data={"password": "kurz"}).status_code == 400
+fresh = client()
+assert fresh.post(f"/reset/{link}", data={"password": "neuespasswort"}).status_code == 302
+assert fresh.get("/me").status_code == 200, "danach angemeldet"
+assert login(client(), "ben", "neuespasswort").status_code == 302
+assert client().get(f"/reset/{link}").status_code == 404, "Link nur einmal"
+# Werkstatt erzeugt Link für Freund ohne Mail
+A.FAILS.clear()
+assert ben.post(f"/users/{uid}/reset").status_code == 403
+admin.post(f"/users/{uid}/reset")
+assert "/reset/" in admin.get("/users").data.decode()
+tok = con.execute("SELECT token FROM resets WHERE used = 0").fetchone()[0]
+con.execute("UPDATE resets SET created = datetime('now', '-25 hours') WHERE token = ?", (tok,)); con.commit()
+assert client().get(f"/reset/{tok}").status_code == 404, "nach 24 Stunden abgelaufen"
+del os.environ["SMTP_HOST"]
+A.FAILS.clear()
+benpw = "neuespasswort"
+
+# Archiv: Erledigtes wandert nach der Frist aus der Warteschlange; Suche, Zeitraum, Knöpfe
+r = admin.post("/orders", data={"url": "http://127.0.0.1/archiv", "title": "Archivstueck", "choice": f"r:{pid}"})
+aid = int(r.headers["Location"].rsplit("/", 1)[1])
+admin.post(f"/entry/{aid}/status", data={"status": "gedruckt"})
+assert "Archivstueck" in admin.get("/").data.decode(), "frisch gedruckt: noch in der Warteschlange"
+old = lambda: (con.execute("UPDATE status_log SET at = '01.01.2020 10:00' WHERE link_id = ?", (aid,)), con.commit())
+old()
+assert "Archivstueck" not in admin.get("/").data.decode(), "nach 14 Tagen archiviert"
+assert "Archivstueck" in admin.get("/?archiv=1&q=archivst").data.decode()
+assert "Archivstueck" not in admin.get("/?archiv=1&bis=2000-01-01").data.decode(), "Zeitraum filtert"
+assert anna.post("/archive", data={"id": aid, "action": "restore"}).status_code == 403
+admin.post("/archive", data={"id": aid, "action": "restore"})
+assert "Archivstueck" in admin.get("/").data.decode(), "zurückgeholt bleibt in der Warteschlange"
+admin.post("/archive", data={"id": [str(aid), str(anna_id)], "action": "archive"})
+assert "Archivstueck" not in admin.get("/").data.decode(), "mehrere auf einmal"
+assert "teil.stl" in admin.get("/?archiv=1&q=anna").data.decode(), "Suche nach Freund"
+admin.post(f"/users/{anna_uid}/toggle")   # oben gesperrt, kurz wieder freischalten
+login(anna, "anna", "annapasswort")
+assert "teil.stl" in anna.get("/").data.decode(), "Freunde sehen ihre Aufträge weiter"
+admin.post(f"/entry/{aid}/status", data={"status": "geplant"})
+assert "Archivstueck" in admin.get("/").data.decode(), "Statuswechsel holt zurück"
+admin.post("/settings/bed", data={"archive_days": "0"})
+admin.post(f"/entry/{aid}/status", data={"status": "gedruckt"})
+old()
+assert "Archivstueck" in admin.get("/").data.decode(), "0 Tage = nie automatisch"
+assert admin.get(f"/entry/{aid}").status_code == 200
+
+# Werkstatt öffnet abgelehnten Auftrag mit Grund (Platzhalter {text} kollidierte mit _())
+admin.post(f"/entry/{aid}/status?status=abgelehnt", data={"reason": "Zu komplex"})
+assert "Der Freund liest" in admin.get(f"/entry/{aid}").data.decode()
+
+# Statistik: Werkstatt sieht alles, Freunde nur ihre eigenen Zahlen
+from datetime import datetime, timedelta  # noqa: E402
+admin.post("/users/invite")
+carl = client()
+carl.post(f"/invite/{token()}", data={"name": "carl", "password": "carlpasswort"})
+cid_ = int(carl.post("/orders", data={"url": "http://127.0.0.1/c1", "choice": f"r:{pid}", "qty": "2"})
+           .headers["Location"].rsplit("/", 1)[1])
+admin.post(f"/entry/{cid_}/status", data={"status": "gedruckt"})
+stamp = lambda d: d.strftime("%d.%m.%Y %H:%M")
+con.execute("UPDATE status_log SET at = ? WHERE link_id = ? AND status = 'neu'", (stamp(datetime.now() - timedelta(days=3)), cid_))
+con.execute("UPDATE status_log SET at = ? WHERE link_id = ? AND status = 'gedruckt'", (stamp(datetime.now()), cid_))
+con.commit()
+carl_uid = con.execute("SELECT id FROM users WHERE name = 'carl'").fetchone()[0]
+with A.app.test_request_context("/"):
+    with A.db() as db_:
+        st = A.stats(db_, carl_uid, months=6)
+        assert st["total"]["orders"] == 1 and st["total"]["pieces"] == 2
+        assert round(st["wait"], 1) == 3.0 and st["filaments"] == [("PETG", 1)]
+        assert sum(p["in"] for _l, p in st["months"]) == 1 and st["months"][-1][1]["out"] == 1
+        assert st["months"][-1][0] == datetime.now().strftime("%m/%Y"), "neuester Monat zuletzt"
+        assert A.stats(db_, months=13)["months"][0][0] == st["months"][-1][0][:3] + str(datetime.now().year - 1)
+        alle = A.stats(db_)
+        assert alle["total"]["orders"] == db_.execute("SELECT COUNT(*) FROM links").fetchone()[0]
+        assert ("Zu komplex", 1) in alle["reasons"]
+assert carl.get("/stats").status_code == 403
+assert "3,0 Tage" in carl.get("/me").data.decode()
+page = admin.get("/stats").data.decode()
+assert "Ablehnungsgründe" in page and "PETG" in page
+
+# Trinkgeld: nur https-Links, nur die Werkstatt stellt ein; Knopf bei gedruckt und im Profil
+TIP = "https://paypal.me/werkstatt"
+assert "Trinkgeld geben" not in carl.get("/me").data.decode(), "ohne Link kein Knopf"
+assert carl.post("/settings/tip", data={"tip_url": TIP}).status_code == 403
+for bad in ("javascript:alert(1)", "http://paypal.me/x", "https://localhost", "https://a@paypal.me/x", "paypal.me/x"):
+    assert admin.post("/settings/tip", data={"tip_url": bad}).status_code == 400, bad
+assert admin.post("/settings/tip", data={"tip_url": TIP}).status_code == 302
+assert f'href="{TIP}"' in carl.get("/me").data.decode()
+assert f'href="{TIP}"' in carl.get(f"/entry/{cid_}").data.decode(), "bei gedrucktem Auftrag"
+carl.post("/orders", data={"url": "http://127.0.0.1/c2", "choice": f"r:{pid}"})
+offen = con.execute("SELECT MAX(id) FROM links WHERE user_id = ?", (carl_uid,)).fetchone()[0]
+assert "Trinkgeld geben" not in carl.get(f"/entry/{offen}").data.decode(), "nicht bei offenem Auftrag"
+assert "Trinkgeld geben" not in admin.get(f"/entry/{cid_}").data.decode(), "Werkstatt sieht keinen Knopf"
+admin.post("/settings/tip", data={"tip_url": ""})
+assert "Trinkgeld geben" not in carl.get("/me").data.decode(), "geleert = weg"
+
+# STEP: Upload wird am Inhalt erkannt; Volumen reicht die Auftragsseite einmalig und plausibel nach
+STEP = b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+assert carl.post("/orders", data={"model": (io.BytesIO(b"kein step"), "fake.step"), "choice": f"r:{pid}"},
+                 content_type="multipart/form-data").status_code == 400
+r = carl.post("/orders", data={"model": (io.BytesIO(STEP), "Halter.STEP"), "choice": f"r:{pid}", "dims_x": "10",
+                               "dims_y": "10", "dims_z": "10"}, content_type="multipart/form-data")
+sid = int(r.headers["Location"].rsplit("/", 1)[1])
+page = carl.get(f"/entry/{sid}").data.decode()
+assert 'data-kind="step"' in page and f'data-measure="/entry/{sid}/measure"' in page
+assert carl.get(f"/models/{sid}/file").data == STEP
+admin.post("/settings/bed", data={"bed_x": "100", "bed_y": "100", "bed_z": "100"})
+assert anna.post(f"/entry/{sid}/measure", data={"volume": "1"}).status_code == 404, "fremder Auftrag"
+for bad in ("", "abc", "0", "-5", "nan", "inf", "1000.1"):   # Druckbett 1000 cm³
+    assert carl.post(f"/entry/{sid}/measure", data={"volume": bad}).status_code == 400, bad
+assert carl.post(f"/entry/{sid}/measure", data={"volume": "0.946"}).status_code == 204
+assert carl.post(f"/entry/{sid}/measure", data={"volume": "5"}).status_code == 409, "nur einmal"
+row = con.execute("SELECT volume, dims FROM links WHERE id = ?", (sid,)).fetchone()
+assert row == (0.946, "10 × 10 × 10"), row
+page = carl.get(f"/entry/{sid}").data.decode()
+assert "data-measure=\"\"" in page and "0,9 cm³" in page, "danach Kostenschätzung statt erneuter Messung"
+assert carl.post(f"/entry/{cid_}/measure", data={"volume": "1"}).status_code == 409, "nur für STEP"
+assert "eval" not in carl.get(f"/entry/{sid}").headers["Content-Security-Policy"], "Seiten bleiben ohne eval"
+csp = client().get("/static/occt/occt-import-js-worker.js").headers["Content-Security-Policy"]
+assert "'unsafe-eval'" in csp and "'wasm-unsafe-eval'" in csp, "nur der STEP-Worker darf eval"
+admin.post("/settings/bed", data={"bed_x": "", "bed_y": "", "bed_z": ""})
+
+# Slicer-Knöpfe: nur gewählte, nur Werkstatt, Link mit Signatur holt genau die Datei ohne Anmeldung
+assert "orcaslicer://" not in admin.get(f"/entry/{sid}").data.decode(), "ohne Auswahl keine Knöpfe"
+assert carl.post("/settings/slicers", data={"slicer": "orca"}).status_code == 403
+assert admin.post("/settings/slicers", data={"slicer": ["orca", "creality", "quatsch"]}).status_code == 302
+assert con.execute("SELECT value FROM settings WHERE key = 'slicers'").fetchone()[0] == "orca,creality"
+page = admin.get(f"/entry/{sid}").data.decode()
+assert "In OrcaSlicer öffnen" in page and "crealityprintlink://open?file=" in page and "bambustudio://" not in page
+assert "orcaslicer://" not in carl.get(f"/entry/{sid}").data.decode(), "Freunde sehen keine Slicer-Knöpfe"
+from urllib.parse import unquote, urlparse  # noqa: E402
+slicer_url = urlparse(unquote(page.split("orcaslicer://open?file=")[1].split('"')[0]))
+assert slicer_url.path.endswith(f"/auftrag-{sid}.step"), slicer_url
+assert anon.get(slicer_url.path).data == STEP, "Slicer braucht keine Anmeldung"
+tok = slicer_url.path.split("/")[2]
+assert anon.get(f"/slicer/{tok}x/a.stl").status_code == 403, "veränderter Link"
+assert anon.get(f"/slicer/{A.slicer_signer.dumps(sid + 1000)}/a.stl").status_code == 404
+real_max, A.SLICER_MAX_AGE = A.SLICER_MAX_AGE, -1
+assert anon.get(slicer_url.path).status_code == 403, "abgelaufen"
+A.SLICER_MAX_AGE = real_max
+assert 'value="orca" checked' in admin.get("/settings?tab=verbindungen").data.decode()
+admin.post("/settings/slicers", data={})
+
+# Einstellungen in Tabs: jeder Tab zeigt nur seinen Bereich; Speichern führt in denselben Tab zurück
+for tab, inside, outside in (("drucker", "bed_x", "tip_url"), ("filamente", "price_kg", "bed_x"),
+                             ("werkstatt", "tip_url", "imp_name"), ("meldungen", "ntfy_url", "tip_url"),
+                             ("verbindungen", "CULTS3D_KEY", "ntfy_url"), ("rechtliches", "imp_name", "price_kg"),
+                             ("quatsch", "bed_x", "imp_name")):
+    page = admin.get(f"/settings?tab={tab}").data.decode()
+    assert f'name="{inside}"' in page and f'name="{outside}"' not in page, tab
+for path, data, tab in (("/settings/bed", {"fill": "50"}, "drucker"), ("/settings/bed", {"archive_days": "14"}, "werkstatt"),
+                        ("/settings/tip", {"tip_url": ""}, "werkstatt"), ("/settings/filaments", {"name": "ASA"}, "filamente"),
+                        ("/settings/legal", {}, "rechtliches")):
+    assert admin.post(path, data=data).headers["Location"].endswith(f"/settings?tab={tab}"), path
+# Vorab zahlen: Haken pro Auftrag (order) und Guthaben-Konto (credit), pro Freund einschaltbar
+admin.post(f"/settings/filaments/{pid}/price", data={"price_kg": "20", "density": "1.27"})
+admin.post("/users/invite")
+dora = client()
+assert dora.post(f"/invite/{token()}", data={"name": "dora", "password": "dorapasswort"}).status_code == 302
+
+
+def sql(q, *a):
+    with sqlite3.connect(A.DB) as c:
+        return c.execute(q, a).fetchall()
+
+
+did = sql("SELECT id FROM users WHERE name = 'dora'")[0][0]
+
+
+def pay_order(c, volume=100):
+    """Neuer Auftrag; 100 cm³ PETG = 63,5 g = 1,27 € Filament, mit 30 % Aufschlag 1,65 €."""
+    lid = int(c.post("/orders", data={"url": "http://127.0.0.1/pay", "choice": f"r:{pid}"}).headers["Location"].rsplit("/", 1)[1])
+    sql("UPDATE links SET volume = ? WHERE id = ?", volume, lid)
+    return lid
+
+
+def status(lid, s):
+    return admin.post(f"/entry/{lid}/status", data={"status": s}).status_code
+
+
+def paid(lid):
+    return sql("SELECT paid FROM links WHERE id = ?", lid)[0][0]
+
+
+def bal():
+    return round(sql("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?", did)[0][0], 2)
+
+
+o0 = pay_order(dora)
+assert status(o0, "geplant") == 302 and status(o0, "gedruckt") == 302, "Modus aus: nichts ändert sich"
+for path in ("/settings/pay", f"/users/{did}/prepay", f"/users/{did}/credit", f"/entry/{o0}/paid", f"/entry/{o0}/price"):
+    assert dora.post(path, data={"pay_mode": "order", "amount": "5", "price": "0"}).status_code == 403, path
+assert admin.post("/settings/pay", data={"pay_mode": "quatsch"}).status_code == 400
+
+# Modus „order“, nur Freunde mit Schalter
+assert admin.post("/settings/pay", data={"pay_mode": "order", "pay_markup": "30"}).status_code == 302
+oa = pay_order(dora)
+assert paid(oa) == 0 and status(oa, "geplant") == 302 and status(oa, "gedruckt") == 302, "Schalter aus: Freund zahlt nichts"
+admin.post(f"/users/{did}/prepay")
+assert "Vorab zahlen: an" in admin.get("/users").data.decode()
+o1 = pay_order(dora)
+assert "1,65 €" in dora.get(f"/entry/{o1}").data.decode() and "€ offen" in admin.get("/").data.decode()
+assert status(o1, "geplant") == 400 and sql("SELECT status FROM links WHERE id = ?", o1)[0][0] == "neu", "ohne Zahlung nicht geplant"
+assert admin.post(f"/entry/{o1}/paid", data={"paid": "1"}).status_code == 302 and paid(o1) == 1
+assert status(o1, "geplant") == 302
+assert admin.post(f"/entry/{o1}/price", data={"price": "9"}).status_code == 400, "bezahlt: Preis fest"
+o2 = pay_order(dora)
+admin.post(f"/entry/{o2}/price", data={"price": "0"})
+assert status(o2, "geplant") == 302, "Preis 0 = kostenlos"
+o3 = pay_order(dora, volume=None)   # kein Volumen, also kein Preis
+assert status(o3, "geplant") == 400 and admin.post(f"/entry/{o3}/paid", data={"paid": "1"}).status_code == 400
+admin.post(f"/entry/{o3}/price", data={"price": "2,50"})
+admin.post(f"/entry/{o3}/paid", data={"paid": "1"})
+assert status(o3, "geplant") == 302 and sql("SELECT price FROM links WHERE id = ?", o3)[0][0] == 2.5
+assert admin.post(f"/entry/{o1}/paid", data={"paid": "0"}).status_code == 302 and paid(o1) == 0
+
+# Modus „credit“
+admin.post("/settings/pay", data={"pay_mode": "credit", "pay_markup": "30"})
+assert admin.post(f"/entry/{o1}/paid", data={"paid": "1"}).status_code == 400, "Haken nur im Modus order"
+o4 = pay_order(dora)
+assert paid(o4) == 0 and status(o4, "geplant") == 400
+assert admin.post(f"/users/{did}/credit", data={"amount": "1"}).status_code == 302 and paid(o4) == 0 and bal() == 1.0
+assert admin.post(f"/users/{did}/credit", data={"amount": "abc"}).status_code == 400
+assert admin.post(f"/users/{did}/credit", data={"amount": "-5"}).status_code == 400, "nicht unter 0"
+admin.post(f"/users/{did}/credit", data={"amount": "5"})   # 6,00: o1 (älter) und o4 werden der Reihe nach bezahlt
+assert paid(o1) == 1 and paid(o4) == 1 and bal() == round(6 - 2 * 1.65, 2), bal()
+assert status(o4, "geplant") == 302
+page = dora.get("/me").data.decode()
+assert "Dein Guthaben" in page and "2,70 €" in page, "Profil zeigt Guthaben"
+assert status(o4, "abgelehnt") == 302 and paid(o4) == 0 and bal() == round(6 - 1.65, 2), "abgelehnt: Geld zurück"
+assert status(o4, "abgelehnt") == 302 and bal() == round(6 - 1.65, 2), "nicht doppelt erstatten"
+real_volume, A.volume_cm3 = A.volume_cm3, lambda *a: 100.0   # Datei mit Volumen: Preis steht schon beim Einreichen fest
+o5 = int(dora.post("/orders", data={"model": (io.BytesIO(STL), "p.stl"), "choice": f"r:{pid}"}).headers["Location"].rsplit("/", 1)[1])
+A.volume_cm3 = real_volume
+assert paid(o5) == 1 and bal() == round(6 - 2 * 1.65, 2), "wird beim Einreichen abgebucht"
+assert status(o4, "neu") == 302 and paid(o4) == 1 and bal() == round(6 - 3 * 1.65, 2), "wieder geöffnet: neu abgebucht"
+os_ = int(dora.post("/orders", data={"model": (io.BytesIO(STEP), "m.step"), "choice": f"r:{pid}"}).headers["Location"].rsplit("/", 1)[1])
+dora.post(f"/entry/{os_}/measure", data={"volume": "0.001"})   # Freund meldet ein winziges Volumen, um den Preis zu drücken
+assert paid(os_) == 0 and status(os_, "geplant") == 400, "STEP: Preis nie aus dem Browser-Volumen"
+admin.post("/settings/pay", data={"pay_mode": ""})
+assert status(o4, "geplant") == 302 and "Dein Guthaben" not in dora.get("/me").data.decode(), "Modus aus"
+# Ablauf-Leiste: zuletzt erreichter Schritt ist „cur“, erledigte zeigen ein Häkchen
+fid_ = int(admin.post("/orders", data={"url": "http://127.0.0.1/flow", "choice": f"r:{pid}"}).headers["Location"].rsplit("/", 1)[1])
+page = admin.get(f"/entry/{fid_}").data.decode()
+assert page.count('class="done cur"') == 1 and page.count('class="off"') == 2, "neu: Schritt 1 aktuell"
+admin.post(f"/entry/{fid_}/status", data={"status": "gedruckt"})
+page = admin.get(f"/entry/{fid_}").data.decode()
+assert " cur" not in page.split('class="flow')[1].split("</ol>")[0] and page.count('class="done"') >= 3, "gedruckt: alle erledigt"
+admin.post(f"/entry/{fid_}/status", data={"status": "abgelehnt"})
+assert 'class="stop"' in admin.get(f"/entry/{fid_}").data.decode()
+# Farm (M1): mehrere Drucker, Obergrenze 20, Freunde sehen nie Druckernamen, Edition-Kennzeichen
+assert sql("SELECT COUNT(*), MIN(name) FROM printers") == [(1, "Drucker 1")], "Drucker 1 aus dem bisherigen Druckbereich"
+sql("UPDATE printers SET bed_x = 100, bed_y = 100, bed_z = 100")
+farmer = client()
+admin.post("/users/invite")
+assert farmer.post(f"/invite/{token()}", data={"name": "farmer", "password": "farmerpasswort"}).status_code == 302
+assert farmer.post("/settings/printers", data={"name": "X"}).status_code == 403, "nur die Werkstatt"
+assert admin.post("/settings/printers", data={"name": "Ender-Geheim", "bed_x": "300", "bed_y": "300", "bed_z": "300"}).status_code == 302
+p1 = sql("SELECT MIN(id) FROM printers")[0][0]
+p2 = sql("SELECT id FROM printers WHERE name = 'Ender-Geheim'")[0][0]
+BIG = {"name": "Ender-Geheim", "bed_x": "300", "bed_y": "300", "bed_z": "300"}
+
+
+def farm_order(d):
+    return farmer.post("/orders", data={"url": "http://127.0.0.1/farm", "choice": f"r:{pid}",
+                                        "dims_x": d, "dims_y": d, "dims_z": d}).status_code
+
+
+assert farm_order("250") == 302, "passt auf den großen Drucker"
+assert farm_order("400") == 400, "passt auf keinen Drucker"
+assert 'data-bed="100.0,100.0,100.0;300.0,300.0,300.0"' in farmer.get("/new").data.decode()
+for url in ("/", "/new"):
+    assert "Ender-Geheim" not in farmer.get(url).data.decode(), "Freunde sehen keine Druckernamen"
+assert "Ender-Geheim" in admin.get("/settings?tab=drucker").data.decode()
+assert 'class="edition"' in admin.get("/").data.decode() and "farm.css" in admin.get("/").data.decode()
+
+# großer Drucker aus (Feld „aktiv“ fehlt): 250 passt nirgends mehr; wieder an: passt
+assert admin.post(f"/settings/printers/{p2}", data=BIG).status_code == 302
+assert farm_order("250") == 400
+assert admin.post(f"/settings/printers/{p2}", data={**BIG, "active": "1"}).status_code == 302
+assert farm_order("250") == 302
+
+# der letzte aktive Drucker lässt sich nicht ausschalten (die Änderung wird zurückgerollt)
+assert admin.post(f"/settings/printers/{p1}", data={"name": "Drucker 1"}).status_code == 302
+assert admin.post(f"/settings/printers/{p2}", data={"name": "Ender-Geheim"}).status_code == 400
+assert sql("SELECT active FROM printers WHERE id = ?", p2)[0][0] == 1
+admin.post(f"/settings/printers/{p1}", data={"name": "Drucker 1", "bed_x": "100", "bed_y": "100", "bed_z": "100", "active": "1"})
+
+# Löschen: nicht mit zugeordneten Aufträgen, nicht den letzten Drucker
+admin.post("/settings/printers", data={"name": "Dritter"})
+p3 = sql("SELECT id FROM printers WHERE name = 'Dritter'")[0][0]
+sql("UPDATE links SET printer_id = ? WHERE id = (SELECT MAX(id) FROM links)", p3)
+assert admin.post(f"/settings/printers/{p3}/delete").status_code == 400, "Aufträge zugeordnet"
+sql("UPDATE links SET printer_id = NULL WHERE printer_id = ?", p3)
+assert admin.post(f"/settings/printers/{p3}/delete").status_code == 302
+assert admin.post(f"/settings/printers/{p2}/delete").status_code == 302
+assert admin.post(f"/settings/printers/{p1}/delete").status_code == 400, "letzter Drucker"
+assert admin.post("/settings/printers/9999", data={"name": "x"}).status_code == 404
+
+# Obergrenze 20
+for i in range(19):
+    assert admin.post("/settings/printers", data={"name": f"P{i}"}).status_code == 302
+assert sql("SELECT COUNT(*) FROM printers")[0][0] == 20
+assert admin.post("/settings/printers", data={"name": "zu viel"}).status_code == 400
+# Versand (Issue #14): Unterwegs und Zugestellt hängen sich hinter „Gedruckt“, nur bei verschickten Aufträgen
+admin.post(f"/entry/{fid_}/status", data={"status": "gedruckt"})
+assert admin.get(f"/entry/{fid_}").data.decode().count("<li ") == 3, "Abholen: Leiste bleibt bei 3 Schritten"
+admin.post(f"/entry/{fid_}/status", data={"status": "unterwegs"})
+page = admin.get(f"/entry/{fid_}").data.decode()
+assert page.count("<li ") == 5 and page.count('class="done cur"') == 1, "unterwegs: 5 Schritte, Zustellung steht aus"
+admin.post(f"/entry/{fid_}/status", data={"status": "zugestellt"})
+assert admin.get(f"/entry/{fid_}").data.decode().count('class="done"') >= 4
+assert anna.post(f"/entry/{fid_}/status", data={"status": "zugestellt"}).status_code in (403, 404), "nur die Werkstatt"
+# Preis aushandeln (Issue #13): Angebot → Gegenvorschlag → Annahme; vorher wird nicht gedruckt
+dn = int(dora.post("/orders", data={"url": "http://127.0.0.1/deal", "choice": f"r:{pid}"}).headers["Location"].rsplit("/", 1)[1])
+assert dora.post(f"/entry/{dn}/price", data={"price": "5", "offer": "1"}).status_code == 403, "Angebot nur von der Werkstatt"
+assert admin.post(f"/entry/{dn}/price", data={"price": "", "offer": "1"}).status_code == 400, "Angebot braucht Preis"
+admin.post(f"/entry/{dn}/price", data={"price": "40", "offer": "1"})
+assert "Angebot der Werkstatt" in dora.get(f"/entry/{dn}").data.decode() and "40,00" in dora.get(f"/entry/{dn}").data.decode()
+assert status(dn, "geplant") == 400, "offenes Angebot: nicht drucken"
+assert status(dn, "geplant") == 400, "bei offenem Angebot wird nicht geplant"
+_r = admin.post(f"/entry/{dn}/status", data={"status": "geplant"})
+assert "text/html" in _r.content_type and "noch nicht abgemacht" in _r.data.decode() and "Bad Request" not in _r.data.decode(), "Fehler als verständliche HTML-Seite"
+_r = client().post(f"/entry/{dn}/status", data={"status": "geplant"})
+assert _r.status_code == 403 and "nicht angemeldet" in _r.data.decode() and "<html" in _r.data.decode(), "abgelaufene Sitzung: klare Meldung"
+_r = admin.post(f"/entry/{dn}/price", data={"price": "abc"})
+assert _r.status_code == 400 and "als Zahl" in _r.data.decode(), "Preis kein Zahl: klare Meldung"
+A.app.config["PROPAGATE_EXCEPTIONS"] = False
+_ge = A.get_entry
+A.get_entry = lambda *a: 1 / 0
+_r = admin.get(f"/entry/{dn}")
+A.get_entry = _ge
+assert _r.status_code == 500 and "<html" in _r.data.decode() and "Internal Server Error" not in _r.data.decode(), "500 als HTML-Seite"
+assert admin.post("/settings/currency", data={"currency": "XYZ"}).status_code == 400
+assert admin.post("/settings/currency", data={"currency": "USD"}).status_code == 302
+_h = admin.get(f"/entry/{dn}").data.decode()
+assert "USD" in _h and "Neues Angebot" in _h, "Währung USD im Auftrag"
+assert "USD" in admin.get("/settings?tab=werkstatt").data.decode()
+with A.app.test_request_context():
+    assert A.money(12.5) == "12,50 USD"
+assert admin.post("/settings/currency", data={"currency": "EUR"}).status_code == 302
+# Aussehen: Design und Werkstattname (nur Werkstatt), ungültiges Design abgelehnt, Name wird escaped und gekürzt
+assert 'data-design="werkstatt"' in admin.get("/").data.decode() and "<span>Please<b>Print</b>it</span>" in admin.get("/").data.decode()
+assert admin.post("/settings/look", data={"design": "grell", "shop_name": "X"}).status_code == 400
+assert dora.post("/settings/look", data={"design": "wald", "shop_name": "X"}).status_code == 403
+assert admin.post("/settings/look", data={"design": "blueprint", "shop_name": "  <b>Kunst</b>  Werk" + "x" * 50}).status_code == 302
+_h = admin.get("/").data.decode()
+assert 'data-design="blueprint"' in _h and "&lt;b&gt;Kunst&lt;/b&gt; Werkx" in _h and "<b>Kunst</b>" not in _h and "x" * 41 not in _h
+assert 'data-design="blueprint"' in A.app.test_client().get("/").data.decode(), "Design auch auf der Anmeldeseite"
+for _d in A.DESIGNS:   # jedes Design lässt sich wählen und landet im HTML
+    assert admin.post("/settings/look", data={"design": _d, "shop_name": ""}).status_code == 302
+    assert f'data-design="{_d}"' in admin.get("/").data.decode() and f'value="{_d}" checked' in admin.get("/settings?tab=werkstatt").data.decode(), _d
+assert admin.post("/settings/look", data={"design": "werkstatt", "shop_name": ""}).status_code == 302
+# Mails im Aussehen der Werkstatt: Name im Kopf und in der Fußzeile (HTML und Klartext), Absendername, Akzentfarbe, Logo in Farbe
+import email.utils
+from PIL import Image as _Img
+def _status_mail():
+    with A.app.test_request_context("/"):
+        A.g.lang, A.g.admin = "de", True   # als Werkstatt
+        with A.db() as _c:
+            return A.status_mail(_c, A.get_entry(_c, w_id), "x@example.org", "de")
+def _logo(m):
+    return [p.get_content() for p in m.walk() if p.get_content_type() == "image/png"][0]
+os.environ["SMTP_FROM"] = "werkstatt@example.org"
+_default = _status_mail()
+assert "Please<span" in _default.get_body(("html",)).get_content() and "PleasePrintit –" in _default.get_body(("plain",)).get_content()
+assert "weil du in PleasePrintit eine" in _default.get_body(("plain",)).get_content() and _logo(_default) == open(A.mail.LOGO, "rb").read()
+assert email.utils.parseaddr(_default["From"]) == ("", "werkstatt@example.org"), "ohne Namen bleibt der Absender wie bisher"
+for _d in A.DESIGNS:
+    assert admin.post("/settings/look", data={"design": _d, "shop_name": "Mia <Druck>"}).status_code == 302
+    _m = _status_mail(); _h = _m.get_body(("html",)).get_content(); _t = _m.get_body(("plain",)).get_content()
+    _lk = A.MAIL_LOOK[_d]
+    assert "Mia &lt;Druck&gt;" in _h and "Please<span" not in _h and _lk["acc"] in _h and "weil du in Mia &lt;Druck&gt; eine" in _h, _d
+    assert _t.startswith("Mia <Druck> –") and "weil du in Mia <Druck> eine E-Mail-Adresse" in _t and "PleasePrintit" not in _t, _d
+    assert email.utils.parseaddr(_m["From"]) == ("Mia <Druck>", "werkstatt@example.org"), _d
+    _px = _Img.open(__import__("io").BytesIO(_logo(_m))).convert("RGB").getpixel((5, 5))
+    assert "#%02x%02x%02x" % _px == _lk["logo"], (_d, _px)
+del os.environ["SMTP_FROM"]
+assert admin.post("/settings/look", data={"design": "werkstatt", "shop_name": ""}).status_code == 302
+_r = admin.get("/gibt-es-nicht")
+assert _r.status_code == 404 and "<html" in _r.data.decode() and "existiert nicht" in _r.data.decode(), "404 als HTML-Seite"
+assert "Als abgemacht eintragen" in admin.get(f"/entry/{dn}").data.decode(), "Werkstatt kann Angebot als abgemacht eintragen"
+assert dora.post(f"/entry/{dn}/deal", data={"act": "counter", "price": "30"}).status_code == 302
+assert "Gegenvorschlag: 30,00" in admin.get(f"/entry/{dn}").data.decode() and status(dn, "geplant") == 400
+assert dora.post(f"/entry/{dn}/deal", data={"act": "accept"}).status_code == 400, "Freund kann seinen Gegenvorschlag nicht annehmen"
+assert admin.post(f"/entry/{dn}/deal", data={"act": "accept"}).status_code == 302
+assert sql("SELECT deal, price FROM links WHERE id = ?", dn)[0] == ("agreed", 30.0)
+assert status(dn, "geplant") == 302, "abgemacht: es darf gedruckt werden"
+assert anna.post(f"/entry/{dn}/deal", data={"act": "accept"}).status_code == 404, "fremde Aufträge unsichtbar"
+# Sendungsnummer: wird beim Setzen auf „Unterwegs“ gespeichert und steht in Mail und Auftrag; Freunde können sie nicht setzen
+ben.post("/me", data={"email": "ben@example.org"})
+os.environ["SMTP_HOST"] = "smtp.example.org"
+n_sent = len(sent)
+assert ben.post(f"/entry/{w_id}/status", data={"status": "unterwegs", "tracking": "x"}).status_code == 403
+admin.post(f"/entry/{w_id}/status", data={"status": "unterwegs", "tracking": " JJD0001 <b> "})
+m = sent[-1]
+assert len(sent) == n_sent + 1 and "Unterwegs" in m["Subject"]
+assert "JJD0001 &lt;b&gt;" in m.get_body(("html",)).get_content() and "JJD0001 <b>" in m.get_body(("plain",)).get_content()
+assert "JJD0001 &lt;b&gt;" in ben.get(f"/entry/{w_id}").data.decode(), "Freund sieht die Nummer, HTML maskiert"
+admin.post(f"/entry/{w_id}/status", data={"status": "zugestellt"})   # ohne Feld: Nummer bleibt
+assert sql("SELECT tracking FROM links WHERE id = ?", w_id)[0][0] == "JJD0001 <b>"
+admin.post(f"/entry/{w_id}/status", data={"status": "unterwegs", "tracking": "https://track.example/1"})
+assert 'href="https://track.example/1"' in ben.get(f"/entry/{w_id}").data.decode(), "Link wird klickbar"
+admin.post(f"/entry/{w_id}/status", data={"status": "unterwegs", "tracking": "javascript:alert(1)"})
+assert "href=\"javascript" not in ben.get(f"/entry/{w_id}").data.decode(), "nur http(s) wird zum Link"
+del os.environ["SMTP_HOST"]
+
+# Farm (M2): Zuweisung, Platz je Drucker, Filter, Statistik, Namen nur für die Werkstatt, Bezahl-Sperre
+sql("DELETE FROM printers WHERE id != ?", p1)
+admin.post("/settings/printers", data={"name": "Klein-Geheim", "bed_x": "50", "bed_y": "50", "bed_z": "50"})
+admin.post("/settings/printers", data={"name": "Gross-Geheim", "bed_x": "300", "bed_y": "300", "bed_z": "300"})
+klein, gross = (sql("SELECT id FROM printers WHERE name = ?", n)[0][0] for n in ("Klein-Geheim", "Gross-Geheim"))
+sql("UPDATE links SET status = 'gedruckt' WHERE status IN ('neu', 'geplant')")
+assert farm_order("80") == 302 and farm_order("80") == 302
+a1, a2 = (r[0] for r in reversed(sql("SELECT id FROM links ORDER BY id DESC LIMIT 2")))
+assert "Platz 2 " in farmer.get(f"/entry/{a2}").data.decode()
+assert farmer.post(f"/entry/{a2}/printer", data={"printer_id": gross}).status_code == 403
+assert admin.post(f"/entry/{a2}/printer", data={"printer_id": klein}).status_code == 400, "zu klein"
+assert admin.post(f"/entry/{a2}/printer", data={"printer_id": "999"}).status_code == 400
+assert admin.post(f"/entry/{a2}/printer", data={"printer_id": gross}).status_code == 302
+page = farmer.get(f"/entry/{a2}").data.decode()
+assert "Platz 1 " in page and "Geheim" not in page, "eigene Schlange je Drucker, ohne Namen"
+assert "Geheim" not in farmer.get(f"/?drucker={gross}").data.decode()
+assert f"/entry/{a2}\"" in admin.get(f"/?drucker={gross}").data.decode()
+assert f"/entry/{a1}\"" not in admin.get(f"/?drucker={gross}").data.decode()
+assert f"/entry/{a1}\"" in admin.get("/?drucker=0").data.decode()
+assert "Je Drucker" in admin.get("/stats").data.decode()
+with A.app.test_request_context():
+    A.g.lang = "de"
+    with A.db() as _c:
+        _e = _c.execute("SELECT * FROM links WHERE id = ?", (a2,)).fetchone()
+    head = lambda: "Betreff"
+    assert "Gross-Geheim" in str(A.info_mail(_e, "w@example.org", "de", head).get_body(("plain",)).get_content())
+    assert "Geheim" not in str(A.info_mail(_e, "f@example.org", "de", head, friend=True))
+    assert "Gross-Geheim" in A.ntfy_message(_e, "de", head, printer="Gross-Geheim")["message"]
+farmer_id = sql("SELECT id FROM users WHERE name = 'farmer'")[0][0]
+admin.post("/settings/pay", data={"pay_mode": "order", "pay_markup": "30"})
+admin.post(f"/users/{farmer_id}/prepay")
+assert admin.post(f"/entry/{a2}/status", data={"status": "geplant"}).status_code == 400, "auch zugewiesen erst bezahlen"
+admin.post(f"/users/{farmer_id}/prepay")
+admin.post("/settings/pay", data={"pay_mode": "", "pay_markup": "30"})
+assert admin.post(f"/entry/{a2}/printer", data={"printer_id": ""}).status_code == 302
+assert sql("SELECT printer_id FROM links WHERE id = ?", a2)[0][0] is None
+
+# Farm (M3): Farbbestand, Vorschlag, Automatik; Freunde sehen weiter nur ihren Platz
+rot = sql("SELECT c.id, f.id FROM colors c JOIN filaments f ON f.id = c.filament_id LIMIT 1")
+if not rot:
+    admin.post(f"/settings/filaments/{pid}/colors", data={"name": "Farmrot", "hex": "#ff0000"})
+    rot = sql("SELECT c.id, f.id FROM colors c JOIN filaments f ON f.id = c.filament_id LIMIT 1")
+cid = rot[0][0]
+
+
+def color_order(d="40"):
+    assert farmer.post("/orders", data={"url": "http://127.0.0.1/farm", "choice": f"c:{cid}",
+                                        "dims_x": d, "dims_y": d, "dims_z": d}).status_code == 302
+    return sql("SELECT MAX(id) FROM links")[0][0]
+
+
+def printer_of(i):
+    return sql("SELECT printer_id FROM links WHERE id = ?", i)[0][0]
+
+
+sql("UPDATE links SET status = 'gedruckt' WHERE status IN ('neu', 'geplant')")
+assert printer_of(color_order()) is None, "ohne Automatik bleibt alles unzugewiesen"
+for url, data in (("/settings/assign", {"assign_mode": "auto"}), (f"/settings/printers/{gross}/colors", {"color": cid})):
+    assert farmer.post(url, data=data).status_code == 403
+assert admin.post("/settings/assign", data={"assign_mode": "quatsch"}).status_code == 400
+assert admin.post("/settings/printers/999/colors", data={"color": cid}).status_code == 404
+assert admin.post(f"/settings/printers/{gross}/colors", data={"color": [cid, "99999"]}).status_code == 302
+assert [r[0] for r in sql("SELECT color_id FROM printer_colors")] == [cid]
+admin.post("/settings/assign", data={"assign_mode": "suggest"})
+a3 = color_order()
+page = admin.get(f"/entry/{a3}").data.decode()
+assert printer_of(a3) is None and "Vorschlag übernehmen: Gross-Geheim" in page, "Farbe schlägt kurze Schlange"
+assert "Geheim" not in farmer.get(f"/entry/{a3}").data.decode()
+assert admin.post(f"/entry/{a3}/printer", data={"printer_id": "", "suggested": gross}).status_code == 302
+assert printer_of(a3) == gross
+admin.post("/settings/assign", data={"assign_mode": "auto"})
+assert printer_of(color_order()) == gross
+assert printer_of(color_order("200")) == gross
+admin.post(f"/settings/printers/{gross}/colors", data={})   # kein Bestand mehr: kürzeste Schlange
+assert printer_of(color_order()) in (p1, klein)
+assert 'value="auto" selected' in admin.get("/settings?tab=drucker").data.decode()
+admin.post("/settings/assign", data={"assign_mode": ""})
+
+# Farm (SSO): Konto nur mit Einladung, Verknüpfen nur angemeldet, gesperrt bleibt draußen
+assert client().get("/sso/login").status_code == 404, "ohne Einrichtung abgeschaltet"
+assert "/sso/login" not in client().get("/").data.decode()
+from flask import redirect as _redirect  # noqa: E402
+A.OIDC_ISSUER, A.OIDC_NAME = "https://auth.example/", "Authentik"
+who = {}
+
+
+class FakeSSO:
+    def authorize_redirect(self, url):
+        assert url.endswith("/sso/callback")
+        return _redirect("https://auth.example/authorize")
+
+    def authorize_access_token(self):
+        if not who:
+            raise ValueError("bad state")
+        return {"userinfo": dict(who)}
+
+
+A.oauth = type("O", (), {"sso": FakeSSO()})()
+A.FAILS.clear()
+
+
+def sso(c, query=""):
+    assert c.get("/sso/login" + query).status_code == 302
+    return c.get("/sso/callback").status_code
+
+
+assert "/sso/login" in client().get("/").data.decode()
+assert sso(client()) == 403, "Antwort ohne gültigen state"
+who.update(iss="https://auth.example/", sub="abc", preferred_username="Neu Er!")
+assert sso(client()) == 403 and not sql("SELECT 1 FROM users WHERE name = 'NeuEr'"), "ohne Einladung kein Konto"
+assert sso(client(), "?invite=falsch") == 403
+admin.post("/users/invite")
+once = token()
+assert "/sso/login?invite=" in client().get(f"/invite/{once}").data.decode()
+neu = client()
+assert sso(neu, f"?invite={once}") == 302
+assert neu.get("/me").status_code == 200 and sql("SELECT name FROM users WHERE oidc = 'https://auth.example/|abc'")[0][0] == "NeuEr"
+again = client()
+assert sso(again) == 302 and again.get("/me").status_code == 200, "zweite Anmeldung ohne Einladung"
+who["sub"] = "zwei"
+assert sso(client(), f"?invite={once}") == 403, "Einladung nur einmal"
+assert farmer.get("/sso/login?link=1").status_code == 403, "ohne Marke kein Verknüpfen (fremde Seite)"
+
+
+def link(c):
+    key = re.search(r"/sso/login\?link=([\w-]+)", c.get("/me").data.decode()).group(1)
+    return sso(c, f"?link={key}")
+
+
+assert link(farmer) == 302, "angemeldet verknüpfen"
+assert sql("SELECT oidc FROM users WHERE name = 'farmer'")[0][0] == "https://auth.example/|zwei"
+who["sub"] = "abc"
+with farmer.session_transaction() as s:
+    key = s["link_key"]
+assert sso(farmer, f"?link={key}") == 403, "vorhandene Verknüpfung wird nicht ersetzt"
+assert farmer.post("/me/sso/unlink").status_code == 302
+assert sql("SELECT oidc FROM users WHERE name = 'farmer'")[0][0] is None
+assert sso(farmer, f"?link={key}") == 403, "fremdes SSO-Konto nicht übernehmbar"
+assert sso(client(), "?link=1") == 302, "unangemeldet ist link wirkungslos: normale Anmeldung"
+sql("UPDATE users SET active = 0 WHERE oidc = 'https://auth.example/|abc'")
+assert sso(client()) == 403, "gesperrt"
+A.OIDC_ISSUER = ""
+A.FAILS.clear()
+
+# Gleichzeitig: Ein Einladungslink ergibt auch bei zwei Anfragen im selben Moment nur ein Konto
+import threading  # noqa: E402
+admin.post("/users/invite")
+once, gate, codes = token(), threading.Barrier(2), []
+
+
+def redeem(name):
+    c = client()
+    gate.wait()
+    codes.append(c.post(f"/invite/{once}", data={"name": name, "password": "geheim123"}).status_code)
+
+
+pair = [threading.Thread(target=redeem, args=(n,)) for n in ("zwilling1", "zwilling2")]
+[t.start() for t in pair]
+[t.join() for t in pair]
+assert sorted(codes) == [302, 404], codes
+assert sql("SELECT COUNT(*) FROM users WHERE name LIKE 'zwilling%'")[0][0] == 1
+assert not A.WRITE._is_owned()
+
+# Bambuddy: nur die Werkstatt; übernimmt neue Farben, ändert nichts doppelt, meldet Unbekanntes
+assert ben.post("/settings/bambuddy", data={"bambuddy_url": "http://x"}).status_code == 403
+assert ben.post("/settings/bambuddy/import").status_code == 403
+assert admin.post("/settings/bambuddy", data={"bambuddy_url": "file:///etc"}).status_code == 400
+assert admin.post("/settings/bambuddy", data={"bambuddy_url": "http://bambu.lan:8000/", "bambuddy_key": "k123"}).status_code == 302
+assert "k123" not in str(sql("SELECT value FROM settings")), "Schlüssel nur verschlüsselt"
+spools = [{"material": "PETG", "subtype": "Basic", "color_name": "Testrot", "rgba": "FF0000FF"},
+          {"material": "PLA", "subtype": "Matte", "color_name": "Testblau", "rgba": "0000FFFF"},
+          {"material": "Holz", "color_name": "Eiche", "rgba": "AA8800FF"},
+          {"material": "PLA", "color_name": "Alt", "rgba": "000000FF", "archived_at": "2026-01-01"}]
+seen = []
+A.fetch_spools = lambda url, key: seen.append((url, key)) or spools
+page = admin.post("/settings/bambuddy/import").data.decode()
+assert seen == [("http://bambu.lan:8000", "k123")] and "2 neue Farben" in page and "Holz Eiche" in page
+assert "0 neue Farben" in admin.post("/settings/bambuddy/import").data.decode()
+assert sql("SELECT f.name, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id WHERE c.name LIKE 'Test%' ORDER BY c.name") \
+    and [tuple(r) for r in sql("SELECT f.name, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id "
+                               "WHERE c.name LIKE 'Test%' ORDER BY c.name")] == [("PLA Matt", "#0000ff"), ("PETG", "#ff0000")]
+print("OK")

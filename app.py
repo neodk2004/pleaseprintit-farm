@@ -1,0 +1,2278 @@
+import base64
+import functools
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import threading
+import time
+import urllib.request
+from collections import Counter
+from datetime import date, datetime
+from urllib.parse import quote, urlparse
+
+from authlib.integrations.flask_client import OAuth
+from cryptography.fernet import Fernet, InvalidToken
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from PIL import Image
+from flask import Flask, abort, g, redirect, render_template, request, send_from_directory, session, url_for
+from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import i18n
+import mail
+import ntfy
+from models import MAX_MODEL, embedded_thumbnail, fits, model_kind, volume_cm3
+from preview import MAX_IMAGE, image_ext, preview, shrink
+
+app = Flask(__name__)
+# Hinter dem Nginx Proxy Manager: echte Besucher-IP und https aus den Weiterleitungs-Headern übernehmen
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+app.secret_key = os.environ["SECRET_KEY"]
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").rstrip("/")   # z. B. https://druck.example.de
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                  SESSION_COOKIE_SECURE=PUBLIC_URL.startswith("https://"),
+                  PERMANENT_SESSION_LIFETIME=30 * 24 * 3600,
+                  MAX_CONTENT_LENGTH=MAX_MODEL + 1_000_000)
+ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
+DB = os.environ.get("DB_PATH", "/data/app.db")
+IMAGES = os.path.join(os.path.dirname(DB), "images")
+MODELS = os.path.join(os.path.dirname(DB), "models")
+os.makedirs(IMAGES, exist_ok=True)
+os.makedirs(MODELS, exist_ok=True)
+
+EDITION = "Farm"                   # Kern = "" ; Farm = Mehrdrucker-Edition (Badge, türkises Design)
+PRINTER_MAX = 20                   # Farm: höchstens so viele Drucker
+STATUSES = ("neu", "geplant", "gedruckt", "unterwegs", "zugestellt", "abgelehnt")
+DEAL_OPEN = ("offer", "counter")   # Preis noch nicht abgemacht: nicht abbuchen, nicht drucken
+PRINTED = ("gedruckt", "unterwegs", "zugestellt")   # fertig gedruckt, ob abgeholt oder verschickt
+MAX_OPEN = 50                      # Standard: offene Aufträge (neu/geplant) pro Freund, einstellbar in Einstellungen → Werkstatt
+MAX_STORAGE = 500 * 1024 * 1024    # Speicher für 3D-Dateien pro Freund
+INVITE_DAYS = 7
+INVITE_LEN = 5
+INVITE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # ohne Verwechsler 0/o, 1/l/i
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def db():
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            pw TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created TEXT);
+        CREATE TABLE IF NOT EXISTS invites (token TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP,
+            used_by INTEGER);
+        CREATE TABLE IF NOT EXISTS resets (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+            created TEXT DEFAULT CURRENT_TIMESTAMP, used INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS status_log (link_id INTEGER NOT NULL, status TEXT NOT NULL, at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS filaments (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE);
+        CREATE TABLE IF NOT EXISTS colors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hex TEXT NOT NULL,
+            filament_id INTEGER NOT NULL REFERENCES filaments(id) ON DELETE CASCADE);
+        CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, link_id INTEGER NOT NULL,
+            user_id INTEGER, text TEXT NOT NULL, at TEXT NOT NULL);   -- user_id NULL = Werkstatt
+        CREATE TABLE IF NOT EXISTS printers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bed_x REAL, bed_y REAL, bed_z REAL,
+            active INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, note TEXT);   -- Farm: 0 = keine Grenze
+        CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, amount REAL NOT NULL,
+            link_id INTEGER, note TEXT, at TEXT NOT NULL);   -- Guthaben-Konto: Summe der Beträge = Kontostand
+    """)
+    con.execute("PRAGMA foreign_keys = ON")
+    if "email" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN email TEXT")   # freiwillig, für Status-Mails
+    if "lang" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN lang TEXT")    # de/en/fr: Oberfläche und Status-Mails
+    if "mute" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN mute INTEGER NOT NULL DEFAULT 0")   # 1 = Mails pausiert
+    if "oidc" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN oidc TEXT")   # Farm: „Aussteller|sub“ des verknüpften SSO-Kontos
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users (oidc)")
+    if "prepay" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN prepay INTEGER NOT NULL DEFAULT 0")   # 1 = zahlt vorab (siehe pay_mode)
+    fcols = {r["name"] for r in con.execute("PRAGMA table_info(filaments)")}
+    for col in ("density", "price_kg"):   # g/cm³ und €/kg für die Kostenschätzung
+        if col not in fcols:
+            con.execute(f"ALTER TABLE filaments ADD COLUMN {col} REAL")
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(links)")}
+    # Jede Zeile in links ist ein Auftrag; id = Auftragsnummer. url = '' bei Dateien.
+    # user_id NULL = vom Administrator selbst angelegt.
+    # filament/color/color_hex: Auswahl als Text mitgespeichert, damit sie nach Löschen der Farbe erhalten bleibt.
+    # archived: Zeitpunkt der Archivierung; NULL = in der Warteschlange; '' = von Hand zurückgeholt (bleibt draußen).
+    for col, typ in (("site", "TEXT"), ("image", "TEXT"), ("file", "TEXT"), ("file_name", "TEXT"),
+                     ("created", "TEXT"), ("user_id", "INTEGER"), ("status", "TEXT NOT NULL DEFAULT 'neu'"),
+                     ("size", "INTEGER NOT NULL DEFAULT 0"), ("filament", "TEXT"), ("color", "TEXT"),
+                     ("color_hex", "TEXT"), ("dims", "TEXT"), ("reason", "TEXT"), ("volume", "REAL"),
+                     ("qty", "INTEGER NOT NULL DEFAULT 1"), ("successor", "INTEGER"), ("archived", "TEXT"),
+                     ("note", "TEXT"), ("photo", "TEXT"), ("price", "REAL"), ("paid", "INTEGER NOT NULL DEFAULT 0"), ("printer_id", "INTEGER"), ("deal", "TEXT"), ("tracking", "TEXT")):
+        # note: interne Notiz; photo: Bild vom fertigen Druck; price: festgehaltener Preis in €, NULL = wird berechnet
+        # paid: 1 = bezahlt (Haken der Werkstatt oder vom Guthaben abgebucht)
+        # printer_id (Farm): zugewiesener Drucker, NULL = gemeinsame Warteschlange
+        # tracking: Sendungsnummer oder Verfolgungs-Link, wird mit der Mail „Unterwegs“ verschickt
+        # deal: Preis aushandeln – 'offer' = Angebot der Werkstatt, 'counter' = Gegenvorschlag des Freundes, 'agreed' = angenommen
+        if col not in cols:
+            con.execute(f"ALTER TABLE links ADD COLUMN {col} {typ}")
+    con.execute("""CREATE TABLE IF NOT EXISTS printer_colors (   -- Farm: welche Farbe ist auf welchem Drucker geladen
+            printer_id INTEGER NOT NULL REFERENCES printers(id) ON DELETE CASCADE,
+            color_id INTEGER NOT NULL REFERENCES colors(id) ON DELETE CASCADE, PRIMARY KEY (printer_id, color_id))""")
+    if not con.execute("SELECT 1 FROM printers").fetchone():   # Farm: bisheriger Druckbereich wird „Drucker 1“
+        con.execute("INSERT INTO printers (name, bed_x, bed_y, bed_z) SELECT ?, ?, ?, ? "
+                    "WHERE NOT EXISTS (SELECT 1 FROM printers)",
+                    ("Drucker 1", *[setting(con, k) for k in ("bed_x", "bed_y", "bed_z")]))
+        con.commit()
+    return con
+
+
+def now(con):
+    return con.execute("SELECT strftime('%d.%m.%Y %H:%M', 'now', 'localtime')").fetchone()[0]
+
+
+ARCHIVE_DAYS = 14   # Standard: gedruckte und abgelehnte Aufträge nach 14 Tagen ins Archiv
+
+
+def iso(col):
+    """SQL: 'TT.MM.JJJJ HH:MM' (so speichert now() Zeitpunkte) → 'JJJJ-MM-TT', damit SQLite Daten vergleichen kann."""
+    return f"substr({col}, 7, 4) || '-' || substr({col}, 4, 2) || '-' || substr({col}, 1, 2)"
+
+
+def auto_archive(con):
+    """Erledigte Aufträge (gedruckt/abgelehnt) wandern nach der Frist ins Archiv; 0 Tage = nur per Knopf.
+    ponytail: läuft beim Aufruf der Warteschlange statt per Zeitplan, für einen Freundeskreis schnell genug."""
+    if days := int(setting(con, "archive_days", ARCHIVE_DAYS)):
+        con.execute(f"UPDATE links SET archived = ? WHERE archived IS NULL AND status IN ('gedruckt', 'zugestellt', 'abgelehnt') "
+                    f"AND (SELECT MAX({iso('at')}) FROM status_log WHERE link_id = links.id) "
+                    "<= date('now', 'localtime', ?)", (now(con), f"-{days} days"))
+
+
+def insert(con, **fields):
+    fields["created"] = now(con)
+    fields["user_id"] = None if g.admin else g.user["id"]
+    cur = con.execute(f"INSERT INTO links ({', '.join(fields)}) VALUES ({', '.join('?' * len(fields))})",
+                      tuple(fields.values()))
+    log_status(con, cur.lastrowid, "neu")
+    settle(con, cur.lastrowid)
+    if text_setting(con, "assign_mode") == "auto" and len(printers(con, True)) > 1:   # Farm
+        if p := suggest_printer(con, get_entry(con, cur.lastrowid)):
+            con.execute("UPDATE links SET printer_id = ? WHERE id = ?", (p["id"], cur.lastrowid))
+    if not g.admin:
+        notify_workshop(con, get_entry(con, cur.lastrowid))
+    return cur.lastrowid
+
+
+def log_status(con, link_id, status):
+    con.execute("INSERT INTO status_log (link_id, status, at) VALUES (?, ?, ?)", (link_id, status, now(con)))
+
+
+def flow(con, e):
+    """Ablauf-Leiste: [(Name, Zeitpunkt, 'done'|'stop'|'off'), …]."""
+    at = dict(con.execute("SELECT status, at FROM status_log WHERE link_id = ? ORDER BY rowid", (e["id"],)).fetchall())
+    s = e["status"]
+    steps = [(_("Eingereicht"), at.get("neu") or e["created"], "done")]
+    if s == "abgelehnt":
+        if "geplant" in at:
+            steps.append((_("Geplant"), at["geplant"], "done"))
+        return steps + [(_("Abgelehnt"), at.get("abgelehnt"), "stop")]
+    steps.append((_("Geplant"), at.get("geplant"), "done" if s in ("geplant",) + PRINTED else "off"))
+    steps.append((_("Gedruckt"), at.get("gedruckt"), "done" if s in PRINTED else "off"))
+    if s in ("unterwegs", "zugestellt"):   # Versand-Schritte nur, wenn der Auftrag verschickt wird (Abholen bleibt wie bisher)
+        steps.append((_("Unterwegs"), at.get("unterwegs"), "done"))
+        steps.append((_("Zugestellt"), at.get("zugestellt"), "done" if s == "zugestellt" else "off"))
+    return steps
+
+
+def get_entry(con, link_id):
+    """Auftrag laden; Freunde bekommen nur ihre eigenen (fremde sehen aus wie nicht vorhanden)."""
+    row = con.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
+    if not row or (not g.admin and row["user_id"] != g.user["id"]):
+        abort(404)
+    return row
+
+
+def queue_place(con, e):
+    """Platz in der Warteschlange: Geplantes kommt vor Neuem, sonst der Reihe nach. None, wenn nicht offen.
+    ponytail: ohne Prioritäten, die Werkstatt plant in der Reihenfolge, in der sie auf „Geplant“ setzt."""
+    if e["status"] not in ("neu", "geplant") or e["archived"]:
+        return None
+    ahead = ("status = 'geplant' AND id < ?" if e["status"] == "geplant"
+             else "(status = 'geplant' OR (status = 'neu' AND id < ?))")
+    # Farm: jeder Drucker hat seine eigene Schlange, nicht zugewiesene (NULL) eine gemeinsame
+    return 1 + con.execute(f"SELECT COUNT(*) FROM links WHERE COALESCE(archived, '') = '' AND printer_id IS ? AND {ahead}",
+                           (e["printer_id"], e["id"])).fetchone()[0]
+
+
+def save_image(con, link_id, data, ext):
+    data, ext = shrink(data) or (data, ext)   # klein als WebP; nicht lesbar → Original behalten
+    old = get_entry(con, link_id)["image"]
+    name = f"{link_id}.{ext}"
+    with open(os.path.join(IMAGES, name), "wb") as f:
+        f.write(data)
+    if old and old != name:
+        os.remove(os.path.join(IMAGES, old))
+    con.execute("UPDATE links SET image = ? WHERE id = ?", (name, link_id))
+
+
+RANDOM = "Random"   # pro Filament: Farbe nach Wahl der Werkstatt
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def text_setting(con, key):
+    v = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return v[0] if v and v[0] else ""
+
+
+def setting(con, key, default=0.0):
+    return float(text_setting(con, key) or default)
+
+
+def put_setting(con, key, value):
+    con.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+
+# Zugangsdaten für Link-Vorschauen: verschlüsselt (Fernet) in der Datenbank, Schlüssel abgeleitet aus SECRET_KEY.
+# Eine Sicherung der Datenbank allein verrät sie nicht. Die .env hat Vorrang. Ändert sich SECRET_KEY, sind sie nicht mehr lesbar.
+PREVIEW_KEYS = ("THINGIVERSE_TOKEN", "CULTS3D_USER", "CULTS3D_KEY")
+_fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"pleaseprintit/secrets/v1:" + app.secret_key.encode()).digest()))
+
+
+def secret_state(con, name):
+    """→ (wert, zustand) mit zustand "env" | "db" | "broken" | ""."""
+    if v := os.environ.get(name):
+        return v, "env"
+    raw = text_setting(con, "secret:" + name)
+    if not raw:
+        return "", ""
+    try:
+        return _fernet.decrypt(raw.encode()).decode(), "db"
+    except InvalidToken:
+        app.logger.warning("Gespeicherter Zugang %s nicht lesbar (SECRET_KEY geändert?)", name)
+        return "", "broken"
+
+
+def put_secret(con, name, value):
+    put_setting(con, "secret:" + name, _fernet.encrypt(value.encode()).decode() if value else "")
+
+
+def preview_creds(con):
+    return {k: secret_state(con, k)[0] for k in PREVIEW_KEYS}
+
+
+# Filament-Sorten zur Auswahl (kein Freitext) mit typischer Dichte in g/cm³ als Startwert für die Kostenschätzung
+FILAMENT_TYPES = {"PLA": 1.24, "PLA+": 1.24, "PLA Silk": 1.24, "PLA Matt": 1.24, "PLA-CF": 1.29, "PETG": 1.27,
+                  "PETG-CF": 1.30, "ABS": 1.04, "ASA": 1.07, "TPU": 1.21, "PA (Nylon)": 1.14, "PC": 1.20,
+                  "HIPS": 1.04, "PVA": 1.23}
+FILL = 50   # Standard: Druckteil wiegt etwa die Hälfte eines Vollkörpers (Wände + Füllung)
+
+
+def estimate(con, e):
+    """(Gramm, Euro oder None) für alle Stück aus Volumen, Filament-Dichte, Materialanteil und Preis;
+    None ohne Volumen. ponytail: grobe Schätzung ohne Slicer; Stützen und Druckzeit fehlen."""
+    if not e["volume"]:
+        return None
+    f = con.execute("SELECT density, price_kg FROM filaments WHERE name = ?", (e["filament"] or "",)).fetchone()
+    grams = (e["volume"] * ((f and f["density"]) or 1.24) * setting(con, "fill", FILL) / 100   # 1,24 = PLA
+             * (e["qty"] or 1))
+    return grams, grams * f["price_kg"] / 1000 if f and f["price_kg"] else None
+
+
+def printed(con, user_id):
+    """(Stück, Gramm, Euro oder None) aller gedruckten Aufträge einer Person – für „Für dich gedruckt“."""
+    n, grams, eur = 0, 0.0, None
+    for e in con.execute("SELECT * FROM links WHERE user_id = ? AND status IN ('gedruckt', 'unterwegs', 'zugestellt')", (user_id,)).fetchall():
+        n += e["qty"] or 1
+        if c := estimate(con, e):
+            grams += c[0]
+            if c[1] is not None:
+                eur = (eur or 0) + c[1]
+    return n, grams, eur
+
+
+# --- Vorab zahlen: Preis, Bezahlt-Haken (Modus „order“) oder Guthaben-Konto (Modus „credit“) ----------------
+# Die App wickelt kein Geld ab: Gezahlt wird außerhalb (bar, PayPal …), die Werkstatt bestätigt es nur.
+MARKUP = 30   # Standard-Aufschlag in % auf die Filamentkosten für Strom, Verschleiß und Ausschuss
+
+
+def pay_mode(con):
+    """'' = aus, 'order' = Haken pro Auftrag, 'credit' = Guthaben pro Freund."""
+    m = text_setting(con, "pay_mode")
+    return m if m in ("order", "credit") else ""
+
+
+def price_of(con, e):
+    """Preis in € (Filament + Aufschlag) oder None, wenn nicht berechenbar. Ein festgehaltener Preis gewinnt.
+    ponytail: nur nach Gewicht, nicht nach Druckzeit – lange, leichte Teile sind zu billig."""
+    if e["price"] is not None:
+        return e["price"]
+    if e["file"] and kind(e) == "step":   # STEP-Volumen misst der Browser des Freundes (manipulierbar): Preis legt die Werkstatt fest
+        return None
+    c = estimate(con, e)
+    return round(c[1] * (1 + setting(con, "pay_markup", MARKUP) / 100), 2) if c and c[1] is not None else None
+
+
+def balance(con, uid):
+    return round(con.execute("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?", (uid,)).fetchone()[0], 2)
+
+
+def ledger(con, uid, amount, link_id=None, note=None):
+    con.execute("INSERT INTO ledger (user_id, amount, link_id, note, at) VALUES (?, ?, ?, ?, ?)",
+                (uid, amount, link_id, note, now(con)))
+
+
+def needs_pay(con, e):
+    """Fehlt noch die Zahlung? Nur bei eingeschaltetem Modus und Freunden mit „Vorab zahlen“.
+    Ohne berechenbaren Preis zählt es als offen, bis die Werkstatt einen Preis festlegt (0 = kostenlos)."""
+    if not pay_mode(con) or e["paid"] or not e["user_id"]:
+        return False
+    u = con.execute("SELECT prepay FROM users WHERE id = ?", (e["user_id"],)).fetchone()
+    p = price_of(con, e)
+    return bool(u and u["prepay"]) and (p is None or p > 0)
+
+
+def settle(con, link_id):
+    """Guthaben-Modus: den Preis vom Konto abbuchen, sobald das Guthaben reicht."""
+    e = con.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
+    if pay_mode(con) != "credit" or e["status"] not in ("neu", "geplant") or e["deal"] in DEAL_OPEN or not needs_pay(con, e):
+        return
+    p = price_of(con, e)
+    if p is not None and balance(con, e["user_id"]) >= p:
+        ledger(con, e["user_id"], -p, link_id, "Auftrag")
+        con.execute("UPDATE links SET paid = 1, price = ? WHERE id = ?", (p, link_id))
+
+
+def settle_all(con, uid):
+    """Nach Aufladen oder Einschalten: offene Aufträge der Reihe nach bezahlen, solange das Guthaben reicht."""
+    for (lid,) in con.execute("SELECT id FROM links WHERE user_id = ? AND status IN ('neu', 'geplant') "
+                              "AND paid = 0 ORDER BY id", (uid,)).fetchall():
+        settle(con, lid)
+
+
+def refund(con, link_id):
+    """Abgelehnt: vom Konto Abgebuchtes zurückbuchen. (Beim Haken-Modus erstattet die Werkstatt selbst.)"""
+    held = -round(con.execute("SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE link_id = ?", (link_id,)).fetchone()[0], 2)
+    if held > 0:
+        uid = con.execute("SELECT user_id FROM links WHERE id = ?", (link_id,)).fetchone()[0]
+        ledger(con, uid, held, link_id, "Rückerstattung")
+        con.execute("UPDATE links SET paid = 0 WHERE id = ?", (link_id,))
+
+
+def pay_info(con, e):
+    """Zahlungsstand eines Auftrags für die Anzeige; None, wenn für diesen Auftrag nichts zu zahlen ist."""
+    mode = pay_mode(con)
+    if not mode or not e["user_id"]:
+        return None
+    u = con.execute("SELECT prepay FROM users WHERE id = ?", (e["user_id"],)).fetchone()
+    if not (u and u["prepay"]):
+        return None
+    return {"mode": mode, "price": price_of(con, e), "paid": bool(e["paid"]), "needs": needs_pay(con, e),
+            "balance": balance(con, e["user_id"]) if mode == "credit" else None}
+
+
+def parse_at(s):
+    """'TT.MM.JJJJ HH:MM' (so speichert now() Zeitpunkte) → datetime oder None."""
+    try:
+        return datetime.strptime(s, "%d.%m.%Y %H:%M")
+    except (TypeError, ValueError):
+        return None
+
+
+def stats(con, user_id=None, months=12):
+    """Zahlen für die Statistik: alle Aufträge (Werkstatt) oder nur die einer Person.
+    ponytail: rechnet bei jedem Aufruf alles in Python durch; reicht für ein paar tausend Aufträge."""
+    sql, args = ("SELECT * FROM links WHERE user_id = ?", (user_id,)) if user_id else ("SELECT * FROM links", ())
+    rows = con.execute(sql, args).fetchall()
+    logs = {}
+    for lid, s, at in con.execute("SELECT link_id, status, at FROM status_log ORDER BY rowid"):
+        logs.setdefault(lid, {})[s] = at   # letzter Eintrag je Status gewinnt
+    y, m = date.today().year, date.today().month
+    keys = []
+    for i in range(months - 1, -1, -1):   # die letzten Monate, ältester zuerst
+        k = y * 12 + m - 1 - i
+        keys.append((k // 12, k % 12 + 1))
+    per = {k: {"in": 0, "out": 0, "g": 0.0, "eur": 0.0} for k in keys}
+    total = {"orders": len(rows), "pieces": 0, "g": 0.0, "eur": None, "status": Counter()}
+    waits, fil, col, reasons = [], Counter(), Counter(), Counter()
+    for e in rows:
+        at = logs.get(e["id"], {})
+        start = parse_at(at.get("neu") or e["created"])
+        total["status"][e["status"]] += 1
+        if start and (start.year, start.month) in per:
+            per[(start.year, start.month)]["in"] += 1
+        if e["filament"]:
+            fil[e["filament"]] += 1
+            if e["color"] and e["color"] != RANDOM:
+                col[(e["filament"], e["color"], e["color_hex"])] += 1
+        if e["status"] == "abgelehnt":
+            reasons[e["reason"] or ""] += 1
+        if e["status"] not in PRINTED:
+            continue
+        done, c = parse_at(at.get("gedruckt") or at.get(e["status"])), estimate(con, e)
+        total["pieces"] += e["qty"] or 1
+        if c:
+            total["g"] += c[0]
+            if c[1] is not None:
+                total["eur"] = (total["eur"] or 0) + c[1]
+        if done and start:
+            waits.append((done - start).total_seconds() / 86400)
+        if done and (done.year, done.month) in per:
+            p = per[(done.year, done.month)]
+            p["out"] += 1
+            if c:
+                p["g"] += c[0]
+                p["eur"] += c[1] or 0
+    top = max([p["in"] for p in per.values()] + [p["out"] for p in per.values()] + [1])
+    return {"total": total, "months": [(f"{mo:02d}/{yr}", per[(yr, mo)]) for yr, mo in keys], "top": top,
+            "wait": sum(waits) / len(waits) if waits else None, "filaments": fil.most_common(5),
+            "colors": col.most_common(5), "reasons": reasons.most_common()}
+
+
+# --- Farm: mehrere Drucker -------------------------------------------------------------------
+def printers(con, active_only=False):
+    """Drucker der Werkstatt in der gewählten Reihenfolge; 0 beim Druckbereich = keine Grenze in dieser Achse."""
+    rows = con.execute("SELECT id, name, bed_x, bed_y, bed_z, active, note FROM printers"
+                       + (" WHERE active = 1" if active_only else "") + " ORDER BY position, id").fetchall()
+    return [{"id": r[0], "name": r[1], "bed": (r[2] or 0.0, r[3] or 0.0, r[4] or 0.0), "active": bool(r[5]), "note": r[6]}
+            for r in rows]
+
+
+def beds(con):
+    """Druckbereiche aller aktiven Drucker."""
+    return [p["bed"] for p in printers(con, True)]
+
+
+def bed(con):
+    """Größter Druckbereich der aktiven Drucker (für Anzeige und Volumengrenze); (0, 0, 0) = keine Grenze.
+    Dünne Hülle um beds(): Im Kern gibt es nur einen Drucker, dort ist es dessen Druckbereich."""
+    bs = beds(con)
+    return max(bs, key=lambda b: b[0] * b[1] * b[2] if all(b) else float("inf")) if bs else (0.0, 0.0, 0.0)
+
+
+def fits_any(dims, bs):
+    """Passt das Modell auf mindestens einen Drucker? Ohne aktive Drucker gibt es keine Grenze."""
+    return not bs or any(fits(dims, b) for b in bs)
+
+
+def printer_name(con, e):
+    """Name des zugewiesenen Druckers oder None. Nur für die Werkstatt anzeigen oder verschicken."""
+    r = con.execute("SELECT name FROM printers WHERE id = ?", (e["printer_id"],)).fetchone()
+    return r[0] if r else None
+
+
+def fits_printer(e, p):
+    """Passt der Auftrag auf diesen Drucker? Ohne gemessene Maße (Links) immer."""
+    if not e["dims"]:
+        return True
+    return fits(tuple(float(v.replace(",", ".")) for v in e["dims"].split(" × ")), p["bed"])
+
+
+def printer_stats(con):
+    """[(Name, offene Aufträge, gedruckte Teile, Gramm), …] je Drucker, zuletzt ohne Zuweisung (Name None)."""
+    out = {p["id"]: [p["name"], 0, 0, 0.0] for p in printers(con)}
+    out[None] = [None, 0, 0, 0.0]
+    for e in con.execute("SELECT * FROM links").fetchall():
+        row = out.get(e["printer_id"], out[None])
+        if e["status"] in ("neu", "geplant"):
+            row[1] += 1
+        elif e["status"] in PRINTED:
+            row[2] += e["qty"] or 1
+            if c := estimate(con, e):
+                row[3] += c[0]
+    return list(out.values())
+
+
+ASSIGN_MODES = ("", "suggest", "auto")   # von Hand, Vorschlag, automatisch
+
+
+def loaded_colors(con):
+    """{drucker_id: {(filament, farbe), …}}; Drucker ohne Eintrag fehlen."""
+    out = {}
+    for pid, f, c in con.execute("SELECT pc.printer_id, f.name, c.name FROM printer_colors pc "
+                                 "JOIN colors c ON c.id = pc.color_id JOIN filaments f ON f.id = c.filament_id"):
+        out.setdefault(pid, set()).add((f, c))
+    return out
+
+
+def suggest_printer(con, e):
+    """Passender Drucker oder None: Modell passt aufs Bett, Farbe geladen, dann die kürzeste Schlange.
+    Ein Drucker ohne eingetragene Farben gilt als „unbekannt“ und kommt erst nach einem mit passender Farbe.
+    ponytail: Schlange zählt Aufträge, nicht Druckzeit; Gramm oder Zeiten, wenn das zu grob ist."""
+    loaded = loaded_colors(con)
+    queue = dict(con.execute("SELECT printer_id, COUNT(*) FROM links WHERE status IN ('neu', 'geplant') "
+                             "AND COALESCE(archived, '') = '' AND id != ? GROUP BY printer_id", (e["id"],)).fetchall())
+    ranked = []
+    for i, p in enumerate(printers(con, True)):
+        if not fits_printer(e, p):
+            continue
+        have = loaded.get(p["id"])
+        if have and e["filament"] and not any(f == e["filament"] and e["color"] in (c, RANDOM) for f, c in have):
+            continue
+        ranked.append((not have, queue.get(p["id"], 0), i, p))
+    return min(ranked, key=lambda r: r[:3])[3] if ranked else None
+
+
+@app.post("/settings/assign")
+def save_assign():
+    mode = request.form.get("assign_mode", "")
+    if mode not in ASSIGN_MODES:
+        abort(400)
+    with db() as con:
+        put_setting(con, "assign_mode", mode)
+    return redirect(url_for("settings", tab="drucker"))
+
+
+@app.post("/settings/printers/<int:pid>/colors")
+def save_printer_colors(pid):
+    ids = [int(i) for i in request.form.getlist("color") if i.isdigit()]
+    with db() as con:
+        if not con.execute("SELECT 1 FROM printers WHERE id = ?", (pid,)).fetchone():
+            abort(404)
+        con.execute("DELETE FROM printer_colors WHERE printer_id = ?", (pid,))
+        con.executemany("INSERT OR IGNORE INTO printer_colors SELECT ?, id FROM colors WHERE id = ?",
+                        [(pid, i) for i in ids])
+    return redirect(url_for("settings", tab="drucker"))
+
+
+@app.post("/entry/<int:link_id>/printer")
+def assign_printer(link_id):
+    """Werkstatt weist einen Auftrag einem Drucker zu; leer = zurück in die gemeinsame Warteschlange."""
+    raw = request.form.get("suggested") or request.form.get("printer_id", "")
+    with db() as con:
+        e = get_entry(con, link_id)
+        pid = None
+        if raw:
+            p = next((p for p in printers(con, True) if str(p["id"]) == raw), None)
+            if not p:
+                abort(400)
+            if not fits_printer(e, p):
+                abort(400, _("Das Modell passt nicht auf diesen Drucker."))
+            pid = p["id"]
+        con.execute("UPDATE links SET printer_id = ? WHERE id = ?", (pid, link_id))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+def parse_mm(v):
+    """Maß in mm aus einem Formularfeld: leer = 0 (keine Grenze), sonst 0 bis 10000; Unsinn → 400."""
+    v = (v or "").strip().replace(",", ".")
+    try:
+        return max(0.0, min(float(v), 10_000.0)) if v else 0.0
+    except ValueError:
+        abort(400)
+
+
+def filament_options(con):
+    """[(filament, [(wert, farbname, hex), …]), …] für das Auswahlfeld; Random immer zuerst."""
+    out = []
+    for f in con.execute("SELECT * FROM filaments ORDER BY name").fetchall():
+        colors = con.execute("SELECT * FROM colors WHERE filament_id = ? ORDER BY name", (f["id"],)).fetchall()
+        out.append((f, [(f"r:{f['id']}", RANDOM, None)] +
+                    [(f"c:{c['id']}", c["name"], c["hex"]) for c in colors]))
+    return out
+
+
+def parse_choice(con, value):
+    """Auswahl 'c:<farbe>' oder 'r:<filament>' → (filament, farbe, hex). None, wenn ungültig."""
+    kind_, _sep, ident = (value or "").partition(":")
+    if not ident.isdigit():
+        return None
+    if kind_ == "c":
+        r = con.execute("SELECT f.name AS f, c.name AS c, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id "
+                        "WHERE c.id = ?", (int(ident),)).fetchone()
+        return (r["f"], r["c"], r["hex"]) if r else None
+    if kind_ == "r":
+        r = con.execute("SELECT name FROM filaments WHERE id = ?", (int(ident),)).fetchone()
+        return (r["name"], RANDOM, None) if r else None
+    return None
+
+
+MAX_QTY = 50
+
+
+def parse_qty(form):
+    """Stückzahl 1–MAX_QTY; Unsinn wird zu 1."""
+    v = form.get("qty", "1").strip()
+    return min(max(int(v), 1), MAX_QTY) if v.isdigit() else 1
+
+
+def parse_dims(form):
+    """Vom Browser gemessene Maße (x, y, z) oder None."""
+    try:
+        d = tuple(float(form.get(k, "")) for k in ("dims_x", "dims_y", "dims_z"))
+    except ValueError:
+        return None
+    return d if all(0 < v < 100_000 for v in d) else None
+
+
+def fmt_dims(d):
+    return " × ".join(f"{v:.1f}".rstrip("0").rstrip(".").replace(".", ",") for v in d)
+
+
+def domain(url):
+    host = urlparse(url).hostname or ""
+    return host.removeprefix("www.")
+
+
+def kind(row):
+    return row["file"].rsplit(".", 1)[1] if row["file"] else None
+
+
+def limit_error(con, new_bytes=0):
+    """Fehlertext, wenn ein Freund sein Kontingent überschreitet, sonst None."""
+    if g.admin:
+        return None
+    uid = g.user["id"]
+    open_count, used = con.execute(
+        "SELECT SUM(status IN ('neu', 'geplant')), COALESCE(SUM(size), 0) FROM links WHERE user_id = ?",
+        (uid,)).fetchone()
+    limit = int(setting(con, "max_open", MAX_OPEN)) or MAX_OPEN   # 0/leer = Standard
+    if (open_count or 0) >= limit:
+        return _("Du hast schon {n} offene Aufträge. Warte, bis welche gedruckt sind.", n=limit)
+    if used + new_bytes > MAX_STORAGE:
+        return _("Dein Speicherplatz ({mb} MB) ist voll.", mb=MAX_STORAGE // 1024 // 1024)
+    return None
+
+
+MAX_VOLUME = 1_000_000   # cm³ = 1 m³; mehr kann kein Hobbydrucker
+
+
+# --- Anmeldung und Rechte -------------------------------------------------
+
+PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file"}
+PAGES = {"entry", "new", "profile", "users", "settings", "stats_page"}   # ohne Anmeldung → Login, danach zurück
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ADMIN_ONLY = {"save_previews", "save_currency", "save_look", "set_status", "attach_model", "users", "create_invite", "toggle_user", "settings", "save_bed",
+              "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
+              "save_legal", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
+              "save_bambuddy", "import_bambuddy", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
+              "add_printer", "save_printer", "delete_printer", "assign_printer",
+              "save_assign", "save_printer_colors"}
+# Ablehnungsgründe: kurz für die Werkstatt (wird gespeichert) → ausformuliert für den Freund (Seite + Mail)
+REASONS = {
+    "Zu komplex": "Das Modell ist für meinen Drucker leider zu komplex – zum Beispiel wegen vieler Stützstrukturen "
+                  "oder sehr feiner Details.",
+    "Druckdauer zu lang": "Der Druck würde sehr lange dauern und den Drucker zu lange blockieren. "
+                          "Vielleicht klappt es mit einer kleineren Version?",
+    "Zu groß für den Drucker": "Das Modell ist größer als mein Druckbereich. Wenn es sich verkleinern oder in Teile "
+                               "zerlegen lässt, versuch es gern noch einmal.",
+    "Filament nicht vorrätig": "Das gewünschte Filament habe ich gerade nicht da. Magst du eine andere Farbe oder "
+                               "ein anderes Material wählen?",
+    "Material zu teuer": "Das Material für diesen Druck wäre leider zu teuer. Lass uns kurz sprechen, ob es eine "
+                         "günstigere Lösung gibt.",
+    "Modell fehlerhaft": "Die Datei hat Fehler (zum Beispiel Löcher im Modell) und lässt sich so nicht sauber drucken. "
+                         "Hast du vielleicht eine andere Version?",
+}
+
+
+def reason_text(reason):
+    """Was der Freund liest: Vorlage ausformuliert (übersetzt), Freitext unverändert."""
+    return _(REASONS[reason]) if reason in REASONS else reason
+
+
+def reason_short(reason):
+    """Kurzform für die Werkstatt; gespeichert wird immer der deutsche Schlüssel."""
+    return _(reason) if reason in REASONS else reason
+
+
+# --- Sprache: Konto > Cookie > Browser > Deutsch ---------------------------------
+
+def _(text, /, **kw):
+    return i18n.t(g.get("lang", i18n.DEFAULT), text, **kw)
+
+
+def pick_lang():
+    if g.user and g.user["lang"] in i18n.LANGS:
+        return g.user["lang"]
+    if request.cookies.get("lang") in i18n.LANGS:
+        return request.cookies["lang"]
+    return request.accept_languages.best_match(list(i18n.LANGS)) or i18n.DEFAULT
+
+
+class in_lang:
+    """Kurz in einer anderen Sprache rendern, z. B. eine Mail für den Empfänger."""
+    def __init__(self, lang):
+        self.lang = lang if lang in i18n.LANGS else i18n.DEFAULT
+
+    def __enter__(self):
+        self.old, g.lang = g.get("lang"), self.lang
+
+    def __exit__(self, *exc):
+        g.lang = self.old
+
+
+def status_label(s):
+    return _(s.capitalize())
+
+
+def color_name(name):
+    return _("Random") if name == RANDOM else name
+
+
+def num(v, digits=1):
+    """Zahl mit dem Dezimalzeichen der Sprache (Englisch Punkt, sonst Komma)."""
+    return dec(f"{v:.{digits}f}".replace(".", ","))
+
+
+def dec(text):
+    return (text or "").replace(",", ".") if g.get("lang") == "en" else text
+
+
+def form_num(name, lo, hi, msg=None, digits=2):
+    """Zahl aus dem Formular (Komma oder Punkt), auf lo…hi begrenzt und gerundet. Leer = None, keine Zahl = Fehlerseite."""
+    v = request.form.get(name, "").strip().replace(",", ".")
+    try:
+        return round(min(max(float(v), lo), hi), digits) if v else None
+    except ValueError:
+        abort(400, msg or _("Bitte eine Zahl eingeben."))
+
+
+CURRENCIES = ("EUR", "USD", "GBP", "CHF", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK")
+
+
+def cur_code():
+    if "cur" not in g:
+        with db() as con:
+            c = text_setting(con, "currency")
+        g.cur = c if c in CURRENCIES else "EUR"
+    return g.cur
+
+
+def cur():
+    """Währung der Werkstatt (Einstellungen → Werkstatt). EUR zeigt weiter „€“, alle anderen ihr Kürzel (USD, GBP …)."""
+    return "€" if cur_code() == "EUR" else g.cur
+
+
+def money(v):
+    c = cur()
+    if g.get("lang") == "en":
+        return f"{c}{v:.2f}" if c == "€" else f"{c} {v:.2f}"
+    return f"{num(v, 2)} {c}"
+
+
+@app.post("/lang")
+def set_lang():
+    lang = request.form.get("lang")
+    r = redirect(safe_next())
+    if lang in i18n.LANGS:
+        r.set_cookie("lang", lang, max_age=365 * 24 * 3600, samesite="Lax", httponly=True,
+                     secure=app.config["SESSION_COOKIE_SECURE"])
+        if g.user:
+            with db() as con:
+                con.execute("UPDATE users SET lang = ? WHERE id = ?", (lang, g.user["id"]))
+    return r
+
+
+@app.before_request
+def load_user():
+    g.nonce = secrets.token_urlsafe(16)
+    g.admin = bool(session.get("admin"))
+    g.user = None
+    if uid := session.get("uid"):
+        with db() as con:
+            g.user = con.execute("SELECT * FROM users WHERE id = ? AND active = 1", (uid,)).fetchone()
+        if not g.user:
+            session.clear()
+    g.lang = pick_lang()
+    if request.endpoint not in PUBLIC and not (g.admin or g.user):
+        if request.method == "GET" and request.endpoint in PAGES:   # z. B. Link aus einer Status-Mail
+            return redirect(url_for("index", next=request.full_path.rstrip("?")))
+        abort(403)
+    if request.endpoint in ADMIN_ONLY and not g.admin:
+        abort(403)
+    if request.method == "POST" and request.endpoint not in SLOW:
+        WRITE.acquire()
+        g.locked = True
+
+
+# Mehrere Anfragen laufen gleichzeitig (gunicorn --threads), Änderungen aber nacheinander: So kann nichts doppelt
+# eingelöst oder abgebucht werden. SLOW wartet auf fremde Server und sperrt selbst nur beim Speichern.
+# ponytail: ein Schloss für alles, gilt nur in EINEM Prozess (nie --workers > 1); feiner sperren, falls es je staut.
+WRITE = threading.RLock()
+SLOW = {"create_order", "test_mail", "test_ntfy", "import_bambuddy"}
+
+
+@app.teardown_request
+def unlock(_exc):
+    if g.pop("locked", False):
+        WRITE.release()
+
+
+@app.after_request
+def security_headers(r):
+    # Nur eigene Skripte (plus das eine Inline-Importmap mit Nonce) – bremst eingeschleusten Code aus
+    r.headers["Content-Security-Policy"] = (
+        f"default-src 'self'; script-src 'self' 'nonce-{g.get('nonce', '')}'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+    if request.path.startswith("/static/occt/"):
+        # STEP-Leser: läuft nur im Web Worker (eigene Regel aus diesem Header, kein Zugriff auf die Seite)
+        # und braucht WebAssembly plus eval (embind). Die Seiten selbst bleiben ohne eval.
+        r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; "
+                                                "object-src 'none'; base-uri 'none'")
+    r.headers["X-Content-Type-Options"] = "nosniff"
+    r.headers["Referrer-Policy"] = "same-origin"
+    if app.config["SESSION_COOKIE_SECURE"]:
+        r.headers["Strict-Transport-Security"] = "max-age=31536000"   # Browser nutzen nur noch HTTPS
+    return r
+
+
+# Aussehen der Seite: neun Entwürfe (nur CSS, siehe static/style.css), einstellbar unter Einstellungen → Werkstatt
+DESIGNS = ("werkstatt", "wald", "blueprint", "glas", "aurora", "panel", "terminal", "zeitung", "pop")
+SHOP_NAME_MAX = 40
+
+
+def look():
+    with db() as con:
+        d = text_setting(con, "design")
+        return (d if d in DESIGNS else DESIGNS[0]), text_setting(con, "shop_name")
+
+# Optik der Mails je Design (immer hell; die Farben stehen fest im HTML, Mail-Programme laden kein CSS und kennen keine Variablen).
+# acc = Knöpfe, Streifen, Links; logo = Farbe des Logos; dash = gestrichelte Linien und offene Schritte; bw = Rahmenstärke in px.
+_SANS = "'Bahnschrift','Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_SERIF = "Georgia,'Iowan Old Style','Times New Roman',serif"
+_MONO = "Consolas,'SF Mono',Menlo,monospace"
+_L = dict(ink="#17181a", ink2="#565a61", ink3="#7c8087", card="#ffffff", font=_SANS, head=_SANS, mono=_MONO, r=14, rb=7, bw=1)
+MAIL_LOOK = {k: {**_L, **v} for k, v in {
+    "werkstatt": dict(acc="#c2410c", logo="#e8620f", paper="#f5f3ef", line="#e2ddd4", dash="#cfc8bc", soft="#fdebdd"),
+    "wald": dict(acc="#1f6b3f", logo="#2f7d4f", paper="#f3f4ee", line="#dcdfd0", dash="#c5cab5", soft="#e1f0e6", head=_SERIF, r=20, rb=10),
+    "blueprint": dict(acc="#1d4ed8", logo="#1d5fd1", paper="#eef2f8", line="#d3dbe8", dash="#b9c5d8", soft="#e0e9ff", head=_MONO, r=3, rb=2),
+    "glas": dict(acc="#006ad9", logo="#007aff", paper="#f5f5f7", line="#e3e3e8", dash="#d2d2d7", soft="#eef6ff", ink="#1d1d1f", ink2="#515154", ink3="#6e6e73",
+                 font="-apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Arial,sans-serif", head="-apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Arial,sans-serif", rb=8),
+    "aurora": dict(acc="#6750a4", logo="#6750a4", paper="#fef7ff", card="#f3edf7", line="#f3edf7", dash="#cac4d0", soft="#eaddff", ink="#1d1b20", ink2="#49454f", ink3="#625d69",
+                   font="Roboto,system-ui,'Segoe UI',Arial,sans-serif", head="Roboto,system-ui,'Segoe UI',Arial,sans-serif", r=24, rb=24),
+    "panel": dict(acc="#0067c0", logo="#0067c0", paper="#f3f3f3", card="#fcfcfc", line="#e0e0e0", dash="#c8c8c8", soft="#dbeaf8", ink="#1a1a1a", ink2="#5d5d5d", ink3="#6b6b6b",
+                  font="'Segoe UI Variable Text','Segoe UI',system-ui,Arial,sans-serif", head="'Segoe UI Variable Text','Segoe UI',system-ui,Arial,sans-serif", r=8, rb=4),
+    "terminal": dict(acc="#0f6b2f", logo="#0f6b2f", paper="#f4f4ef", card="#fbfbf7", line="#8da38d", dash="#8da38d", soft="#dcefdc", ink="#1c2b1c", ink2="#476047", ink3="#5f745f",
+                     font=_MONO, head=_MONO, r=0, rb=0),
+    "zeitung": dict(acc="#a31d14", logo="#a31d14", paper="#f6f2e7", card="#fbf9f2", line="#d6cfbb", dash="#bdb6a2", soft="#f3dcd8", ink="#161616", ink2="#4a4640", ink3="#6b655a",
+                    font=_SERIF, head=_SERIF, r=0, rb=0),
+    "pop": dict(acc="#c81e63", logo="#ff4f81", paper="#fff4d6", line="#111111", dash="#cfc6a5", soft="#fff0f5", ink="#111111", ink2="#3a3a3a", ink3="#555555",
+                head="'Arial Black','Segoe UI Black',Arial,sans-serif", bw=2),
+}.items()}
+assert set(MAIL_LOOK) == set(DESIGNS)
+
+
+@functools.lru_cache(maxsize=16)
+def logo_png(color):
+    """Das Logo (orange mit weißem Druckkopf) in einer anderen Farbe: Das Blau der Logofarbe (15) ist der Weißanteil."""
+    im = Image.open(mail.LOGO).convert("RGBA")
+    white = im.getchannel("B").point(lambda b: max(0, min(255, (b - 15) * 255 // 240)))
+    out = Image.composite(Image.new("RGBA", im.size, "#ffffff"), Image.new("RGBA", im.size, color), white)
+    out.putalpha(im.getchannel("A"))
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def build_mail(to, subject, text, html_with_cid):
+    """Mail im Aussehen der Werkstatt: Logo in der Akzentfarbe, Werkstattname als Absendername."""
+    design, shop = look()
+    color = MAIL_LOOK[design]["logo"]
+    return mail.build(to, subject, text, html_with_cid, sender=shop,
+                      logo=None if color == MAIL_LOOK["werkstatt"]["logo"] else logo_png(color))
+
+
+@app.context_processor
+def helpers():
+    design, shop_name = look()
+    return {"design": design, "shop_name": shop_name, "designs": DESIGNS,
+            "mail_look": {**MAIL_LOOK[design], "shop": shop_name or "PleasePrintit"}, **{"domain": domain, "kind": kind, "statuses": STATUSES, "fmt_dims": fmt_dims, "reasons": REASONS,
+            "reason_text": reason_text, "reason_short": reason_short, "_": _, "status_label": status_label,
+            "color_name": color_name, "num": num, "dec": dec, "money": money, "PRINTED": PRINTED, "cur": cur, "cur_code": cur_code, "currencies": CURRENCIES, "languages": i18n.LANGS,
+            "js_texts": lambda: i18n.js_texts(g.lang),
+            "year": time.localtime().tm_year, "public": public, "max_qty": MAX_QTY, "edition": EDITION, "sso": OIDC_NAME if OIDC_ISSUER else "", "link_key": link_key}}
+
+
+# ponytail: Fehlversuche im Arbeitsspeicher (ein Prozess); nach Neustart leer. Reicht für einen Freundeskreis.
+FAILS = {}
+MAX_FAILS, FAIL_WINDOW = 10, 15 * 60
+
+
+def too_many_fails(ip):
+    now = time.monotonic()
+    FAILS[ip] = [t for t in FAILS.get(ip, []) if now - t < FAIL_WINDOW]
+    return len(FAILS[ip]) >= MAX_FAILS
+
+
+def fail(ip):
+    FAILS.setdefault(ip, []).append(time.monotonic())
+
+
+def slowed():
+    return render_template("login.html", error=_("Zu viele Fehlversuche. Bitte 15 Minuten warten.")), 429
+
+
+def sign_in(uid):
+    session.clear()
+    session.permanent = True
+    session["uid"] = uid
+
+
+def safe_next():
+    """Nur Pfade auf dieser Seite, damit niemand über den Login auf fremde Seiten weiterleiten kann."""
+    nxt = request.form.get("next", "")
+    return nxt if nxt.startswith("/") and not nxt.startswith(("//", "/\\")) else url_for("index")
+
+
+@app.post("/login")
+def login():
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        return slowed()
+    name = request.form.get("name", "").strip()
+    pw = request.form.get("password", "")
+    if name.lower() == "admin":
+        if hmac.compare_digest(pw, ADMIN_PASSWORD):
+            sign_in(None)
+            session["admin"] = True
+            return redirect(safe_next())
+    else:
+        with db() as con:
+            u = con.execute("SELECT * FROM users WHERE name = ? AND active = 1", (name,)).fetchone()
+        if u and check_password_hash(u["pw"], pw):
+            sign_in(u["id"])
+            return redirect(safe_next())
+    fail(ip)
+    return render_template("login.html", error=_("Name oder Passwort falsch.")), 401
+
+
+# --- Farm: Anmeldung per OpenID Connect (Authentik u. a.), zusätzlich zu Einladung und Passwort --------------
+# Eingerichtet nur über die .env. Konten entstehen nie von selbst: entweder mit gültiger Einladung oder durch
+# Verknüpfen, während man angemeldet ist. E-Mail-Adressen werden bewusst nicht zum Zuordnen benutzt.
+
+OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
+OIDC_NAME = os.environ.get("OIDC_NAME", "").strip() or "SSO"
+oauth = OAuth(app)
+if OIDC_ISSUER:
+    oauth.register("sso", client_id=os.environ.get("OIDC_CLIENT_ID"), client_secret=os.environ.get("OIDC_CLIENT_SECRET"),
+                   server_metadata_url=OIDC_ISSUER.rstrip("/") + "/.well-known/openid-configuration",
+                   client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "default_timeout": 10})
+
+
+def sso_error(text, code=403):
+    return render_template("login.html", error=text), code
+
+
+@app.get("/sso/login")
+def oidc_login():
+    if not OIDC_ISSUER:
+        abort(404)
+    session.pop("sso_invite", None)
+    session.pop("sso_link", None)
+    if g.user and request.args.get("link"):
+        # Marke aus dem Profil: Eine fremde Seite kann so keine Verknüpfung anstoßen
+        if not hmac.compare_digest(request.args["link"].encode(), session.get("link_key", "").encode() or b"-"):
+            abort(403)
+        session["sso_link"] = g.user["id"]
+    elif invite_ := request.args.get("invite", "")[:100]:
+        session["sso_invite"] = invite_
+    try:
+        return oauth.sso.authorize_redirect(public("oidc_callback"))
+    except Exception as e:   # Anbieter nicht erreichbar oder falsch eingerichtet
+        app.logger.warning("SSO-Start fehlgeschlagen: %s", e)
+        return sso_error(_("Die Anmeldung per {name} klappt gerade nicht.", name=OIDC_NAME), 502)
+
+
+@app.get("/sso/callback")
+def oidc_callback():
+    if not OIDC_ISSUER:
+        abort(404)
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        return slowed()
+    try:   # prüft state, nonce, Signatur, Aussteller und Ablauf
+        info = oauth.sso.authorize_access_token()["userinfo"]
+        ident = f"{info['iss']}|{info['sub']}"
+    except Exception as e:
+        app.logger.warning("SSO-Antwort abgelehnt: %s", e)
+        return sso_error(_("Die Anmeldung per {name} klappt gerade nicht.", name=OIDC_NAME))
+    link, invite_ = session.pop("sso_link", None), session.pop("sso_invite", None)
+    with WRITE, db() as con:   # GET, deshalb hier selbst sperren
+        u = con.execute("SELECT * FROM users WHERE oidc = ?", (ident,)).fetchone()
+        if link:
+            if not g.user or g.user["id"] != link:
+                return sso_error(_("Die Anmeldung per {name} klappt gerade nicht.", name=OIDC_NAME))
+            if (u and u["id"] != link) or g.user["oidc"] not in (None, ident):   # nie stillschweigend ersetzen
+                return sso_error(_("Dieses {name}-Konto ist schon mit einem anderen Konto verknüpft.", name=OIDC_NAME))
+            con.execute("UPDATE users SET oidc = ? WHERE id = ?", (ident, link))
+            return redirect(url_for("profile"))
+        if u:
+            if not u["active"]:
+                return sso_error(_("Dieses Konto ist gesperrt."))
+            uid = u["id"]
+        else:
+            token = (invite_ or "").strip()
+            token = token.lower() if len(token) == INVITE_LEN else token
+            inv = token and con.execute("SELECT 1 FROM invites WHERE token = ? AND used_by IS NULL "
+                                        "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
+            if not inv:
+                fail(ip)
+                return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung, oder du meldest dich mit Passwort an und verknüpfst es im Profil.", name=OIDC_NAME))
+            uid = create_sso_user(con, info, ident)
+            con.execute("UPDATE invites SET used_by = ? WHERE token = ?", (uid, token))
+    sign_in(uid)
+    return redirect(url_for("index"))
+
+
+@app.post("/me/sso/unlink")
+def oidc_unlink():
+    if not g.user:
+        abort(403)
+    with db() as con:
+        con.execute("UPDATE users SET oidc = NULL WHERE id = ?", (g.user["id"],))
+    return redirect(url_for("profile"))
+
+
+def link_key():
+    if "link_key" not in session:
+        session["link_key"] = secrets.token_urlsafe(16)
+    return session["link_key"]
+
+
+def create_sso_user(con, info, ident):
+    """Neues Konto mit freiem Namen aus dem SSO-Profil; das Zufallspasswort kennt niemand."""
+    base = re.sub(r"[^A-Za-z0-9_.-]", "", str(info.get("preferred_username") or ""))[:26]
+    if len(base) < 3 or base.lower() == "admin":
+        base = "freund"
+    name, n = base, 1
+    while con.execute("SELECT 1 FROM users WHERE name = ?", (name,)).fetchone():
+        n += 1
+        name = f"{base}{n}"
+    return con.execute("INSERT INTO users (name, pw, created, lang, oidc) VALUES (?, ?, ?, ?, ?)",
+                       (name, generate_password_hash(secrets.token_urlsafe(32)), now(con), g.lang, ident)).lastrowid
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("index"))
+
+
+@app.route("/invite/<token>", methods=["GET", "POST"])
+def invite(token):
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        return slowed()
+    token = token.strip().lower() if len(token) == INVITE_LEN else token   # kurze Codes: Groß/Klein egal
+    with db() as con:
+        inv = con.execute("SELECT * FROM invites WHERE token = ? AND used_by IS NULL "
+                          "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
+        if not inv:
+            fail(ip)
+            return render_template("login.html", error=_("Diese Einladung ist ungültig oder abgelaufen.")), 404
+        if request.method == "GET":
+            return render_template("invite.html")
+        name = request.form.get("name", "").strip()
+        pw = request.form.get("password", "")
+        if not NAME_RE.match(name) or name.lower() == "admin":
+            return render_template("invite.html", error=_("Name: 3–30 Zeichen, nur Buchstaben, Ziffern, . _ -")), 400
+        if len(pw) < 8:
+            return render_template("invite.html", error=_("Passwort: mindestens 8 Zeichen.")), 400
+        try:
+            cur = con.execute("INSERT INTO users (name, pw, created, lang) VALUES (?, ?, ?, ?)",
+                              (name, generate_password_hash(pw), now(con), g.lang))
+        except sqlite3.IntegrityError:
+            return render_template("invite.html", error=_("Dieser Name ist schon vergeben.")), 400
+        con.execute("UPDATE invites SET used_by = ? WHERE token = ?", (cur.lastrowid, token))
+    sign_in(cur.lastrowid)
+    return redirect(url_for("index"))
+
+
+# --- Aufträge ----------------------------------------------------------------
+
+@app.get("/")
+def index():
+    if not (g.admin or g.user):
+        return render_template("login.html")
+    where, args = [], []
+    f = request.args
+    arch = g.admin and f.get("archiv") == "1"
+    if f.get("status") in STATUSES:
+        where.append("l.status = ?")
+        args.append(f["status"])
+    if g.admin:
+        if f.get("user", "").isdigit():
+            where.append("l.user_id IS ?")
+            args.append(int(f["user"]) or None)  # 0 = eigene Aufträge des Administrators
+        if f.get("kind") == "link":
+            where.append("l.file IS NULL")
+        elif f.get("kind") == "file":
+            where.append("l.file IS NOT NULL")
+        if f.get("drucker", "").isdigit():
+            where.append("l.printer_id IS ?")
+            args.append(int(f["drucker"]) or None)  # 0 = nicht zugewiesen
+        if q := f.get("q", "").strip():
+            where.append("(l.title LIKE ? OR l.url LIKE ? OR l.file_name LIKE ? OR u.name LIKE ?)")
+            args += [f"%{q}%"] * 4
+        for key, op in (("von", ">="), ("bis", "<=")):   # Zeitraum (Eingereicht), aus <input type="date">
+            if DATE_RE.match(f.get(key, "")):
+                where.append(f"{iso('l.created')} {op} ?")
+                args.append(f[key])
+        where.append("COALESCE(l.archived, '') != ''" if arch else "COALESCE(l.archived, '') = ''")
+    else:
+        where.append("l.user_id = ?")
+        args.append(g.user["id"])
+    sql = ("SELECT l.*, u.name AS user_name FROM links l LEFT JOIN users u ON u.id = l.user_id"
+           + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY l.id DESC")
+    with db() as con:
+        if g.admin:
+            auto_archive(con)
+        entries = con.execute(sql, args).fetchall()
+        people = con.execute("SELECT id, name FROM users ORDER BY name").fetchall() if g.admin else []
+        costs = {e["id"]: estimate(con, e) for e in entries}
+        farm = printers(con) if g.admin else []
+        pays = {e["id"]: pay_info(con, e) for e in entries}
+        scope = (f"COALESCE(archived, '') {'!=' if arch else '='} ''", ()) if g.admin else ("user_id = ?", (g.user["id"],))
+        counts = dict(con.execute(f"SELECT status, COUNT(*) FROM links WHERE {scope[0]} GROUP BY status",
+                                  scope[1]).fetchall())
+    return render_template("list.html", entries=entries, people=people, f=f, costs=costs, counts=counts, arch=arch,
+                           pays=pays, farm=farm if len(farm) > 1 else [], printer_names={p["id"]: p["name"] for p in farm})
+
+
+@app.post("/archive")
+def archive():
+    """Aufträge ins Archiv legen oder zurückholen: einzeln vom Auftrag aus oder mehrere aus der Liste."""
+    ids = [int(i) for i in request.form.getlist("id") if i.isdigit()]
+    with db() as con:
+        stamp = "" if request.form.get("action") == "restore" else now(con)
+        con.executemany("UPDATE links SET archived = ? WHERE id = ?", [(stamp, i) for i in ids])
+    return redirect(safe_next())
+
+
+def new_page(error=None, code=200):
+    with db() as con:
+        prepay = pay_mode(con) if g.user and g.user["prepay"] else ""
+        return render_template("new.html", error=error, options=filament_options(con), bed=bed(con), beds=beds(con), prepay=prepay,
+                               balance=balance(con, g.user["id"]) if prepay == "credit" else None), code
+
+
+@app.get("/new")
+def new():
+    return new_page()
+
+
+@app.post("/orders")
+def create_order():
+    """Ein Auftrag mit entweder Link oder 3D-Datei, dazu Filament/Farbe."""
+    f = request.files.get("model")
+    has_file = bool(f and f.filename)
+    url = request.form.get("url", "").strip()[:2000]
+    title = request.form.get("title", "").strip()[:200]
+    if has_file == bool(url):
+        return new_page(_("Bitte entweder einen Link oder eine 3D-Datei angeben."), 400)
+    # nur http/https, damit kein "javascript:"-Link gespeichert werden kann
+    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+        return new_page(_("Bitte einen Link mit http:// oder https:// eingeben."), 400)
+    with db() as con:
+        choice = parse_choice(con, request.form.get("choice"))
+        if not choice and con.execute("SELECT 1 FROM filaments").fetchone():
+            return new_page(_("Bitte Filament und Farbe auswählen."), 400)
+        filament, color, color_hex = choice or (None, None, None)
+        # ponytail: Maße misst der Browser des Freundes (umgehbar); Server-Messung für 3MF wäre deutlich aufwendiger
+        dims = parse_dims(request.form)
+        if dims and not g.admin and not fits_any(dims, beds(con)):
+            return new_page(_("Das Modell ({dims} mm) passt nicht in den Druckbereich ({bed} mm).",
+                              dims=dec(fmt_dims(dims)), bed=dec(fmt_dims(bed(con)))), 400)
+        if err := limit_error(con):
+            return new_page(err, 400)
+    extra = {"filament": filament, "color": color, "color_hex": color_hex,
+             "dims": fmt_dims(dims) if dims else None, "qty": parse_qty(request.form)}
+    return save_file_order(f, title, extra) if has_file else save_link_order(url, title, extra, request.files.get("image"))
+
+
+def save_link_order(url, title, extra, upload=None):
+    with db() as con:
+        creds = preview_creds(con)
+    p = preview(url, creds)
+    if p["error"]:
+        app.logger.warning("Vorschau für %s: %s", url, p["error"])
+    # eigenes Bild des Einsenders hat Vorrang (Seiten wie MakerWorld sperren den Abruf)
+    data = upload.read(MAX_IMAGE + 1) if upload else b""
+    if data and image_ext(data) and len(data) <= MAX_IMAGE:
+        p["image"] = (data, image_ext(data))
+    with WRITE, db() as con:
+        if err := limit_error(con):   # erneut: während der Vorschau kann ein weiterer Auftrag dazugekommen sein
+            return new_page(err, 400)
+        link_id = insert(con, title=title or p["title"] or domain(url), url=url, site=p["site"], **extra)
+        if p["image"]:
+            save_image(con, link_id, *p["image"])
+    return redirect(url_for("entry", link_id=link_id))
+
+
+def store_model(f):
+    """Upload prüfen und unter Zufallsnamen ablegen (Originalname wird nie als Pfad benutzt).
+    → dict mit den Spalten für links, oder None bei ungültiger Datei."""
+    tmp = os.path.join(MODELS, secrets.token_hex(16) + ".upload")
+    f.save(tmp)
+    k = model_kind(tmp)
+    if not k:
+        os.remove(tmp)
+        return None
+    name = tmp.removesuffix(".upload") + "." + k
+    os.replace(tmp, name)
+    return {"file": os.path.basename(name), "file_name": os.path.basename(f.filename.replace("\\", "/"))[:200],
+            "size": os.path.getsize(name), "volume": volume_cm3(name, k)}
+
+
+def add_thumbnail(con, link_id, m):
+    if m["file"].endswith(".3mf") and (thumb := embedded_thumbnail(os.path.join(MODELS, m["file"]), MAX_IMAGE)):
+        save_image(con, link_id, thumb, "png")
+
+
+def save_file_order(f, title, extra):
+    m = store_model(f)
+    with WRITE, db() as con:
+        err = limit_error(con, m["size"]) if m else _("Nur echte STL-, 3MF- oder STEP-Dateien bis 100 MB.")
+        if err:
+            if m:
+                os.remove(os.path.join(MODELS, m["file"]))
+            return new_page(err, 400)
+        link_id = insert(con, title=title or os.path.splitext(m["file_name"])[0], url="", **m, **extra)
+        add_thumbnail(con, link_id, m)
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.errorhandler(413)
+def too_large(_err):
+    return new_page(_("Die Datei ist zu groß (max. 100 MB)."), 413)
+
+
+@app.errorhandler(HTTPException)
+def friendly_error(err):
+    """Fehler immer als normale Seite mit verständlichem Text, nie als rohes „Bad Request“."""
+    if err.code == 413:
+        return too_large(err)
+    if not hasattr(g, "lang"):   # Routing-Fehler (z. B. 404) laufen vor load_user
+        g.nonce, g.admin, g.user, g.lang = secrets.token_urlsafe(16), False, None, pick_lang()
+    if err.code == 403 and not (g.admin or g.user):
+        return render_template("error.html", code=403, text=_(
+            "Du bist nicht angemeldet, oder die Sitzung ist abgelaufen. Bitte melde dich neu an.")), 403
+    general = {400: _("Das hat nicht geklappt. Bitte prüfe deine Eingabe und versuche es noch einmal."),
+               403: _("Dafür hast du keine Berechtigung."),
+               404: _("Diese Seite oder dieser Auftrag existiert nicht (mehr)."),
+               405: _("Diese Aktion ist hier nicht möglich."),
+               409: _("Das wurde schon erledigt.")}
+    # eigene Texte (abort(400, "…")) sind schon übersetzt; die Standardtexte von Werkzeug ersetzen wir
+    text = err.description if err.code in (400, 403, 409) and err.description not in (type(err).description, None) \
+        else general.get(err.code, _("Es ist ein Fehler aufgetreten. Bitte versuche es noch einmal."))
+    return render_template("error.html", text=text, code=err.code), err.code
+
+
+@app.get("/entry/<int:link_id>")
+def entry(link_id):
+    with db() as con:
+        e = get_entry(con, link_id)
+        if e["file"] and e["volume"] is None:   # ältere Aufträge: Volumen einmalig nachrechnen (0 = nicht lesbar)
+            v = volume_cm3(os.path.join(MODELS, e["file"]), kind(e)) or 0
+            con.execute("UPDATE links SET volume = ? WHERE id = ?", (v, link_id))
+            e = get_entry(con, link_id)
+        owner = con.execute("SELECT name FROM users WHERE id = ?", (e["user_id"],)).fetchone()
+        return render_template("detail.html", e=e, place=queue_place(con, e), can_repeat=owns(e) and e["status"] in PRINTED, owner=owner["name"] if owner else _("ich"), bed=bed(con), beds=beds(con),
+                               farm=printers(con, True) if g.admin else [],
+                               suggestion=suggest_printer(con, e) if g.admin and not e["printer_id"] and e["status"] in ("neu", "geplant")
+                               and text_setting(con, "assign_mode") == "suggest" else None,
+                               cost=estimate(con, e), flow=flow(con, e), options=filament_options(con), pay=pay_info(con, e),
+                               can_resubmit=can_resubmit(e), tip=text_setting(con, "tip_url"),
+                               slicers=slicer_links(con, e) if g.admin else [],
+                               comments=con.execute("SELECT c.*, u.name FROM comments c LEFT JOIN users u "
+                                                    "ON u.id = c.user_id WHERE c.link_id = ? ORDER BY c.id",
+                                                    (link_id,)).fetchall())
+
+
+NO_FILAMENT = "Filament nicht vorrätig"
+
+
+def owns(e):
+    """Gehört der Auftrag dem, der gerade angemeldet ist? (Werkstatt: ihre eigenen Aufträge)"""
+    return bool((e["user_id"] is None) if g.admin else (g.user and e["user_id"] == g.user["id"]))
+
+
+def can_resubmit(e):
+    """Nur der Besitzer, nur bei 'Filament nicht vorrätig', nur einmal."""
+    return owns(e) and e["status"] == "abgelehnt" and e["reason"] == NO_FILAMENT and not e["successor"]
+
+
+@app.post("/entry/<int:link_id>/resubmit")
+def resubmit(link_id):
+    """Abgelehnten Auftrag mit anderem Filament als neuen Auftrag übernehmen.
+    Datei und Vorschaubild ziehen um (nichts liegt doppelt auf der Platte)."""
+    with db() as con:
+        old = get_entry(con, link_id)
+        if not can_resubmit(old):
+            abort(400)
+        choice = parse_choice(con, request.form.get("choice"))
+        if not choice:
+            abort(400, _("Bitte Filament und Farbe auswählen."))
+        if err := limit_error(con):
+            abort(400, err)
+        filament, color, color_hex = choice
+        new_id = insert(con, title=old["title"], url=old["url"], site=old["site"], file=old["file"],
+                        file_name=old["file_name"], size=old["size"], dims=old["dims"], volume=old["volume"],
+                        qty=parse_qty(request.form), filament=filament, color=color, color_hex=color_hex)
+        image = None
+        if old["image"]:
+            image = f"{new_id}.{old['image'].rsplit('.', 1)[1]}"
+            os.replace(os.path.join(IMAGES, old["image"]), os.path.join(IMAGES, image))
+        con.execute("UPDATE links SET image = ? WHERE id = ?", (image, new_id))
+        con.execute("UPDATE links SET file = NULL, size = 0, image = NULL, successor = ? WHERE id = ?",
+                    (new_id, link_id))
+    return redirect(url_for("entry", link_id=new_id))
+
+
+@app.post("/entry/<int:link_id>/repeat")
+def repeat(link_id):
+    """Gedruckten Auftrag noch einmal bestellen: neuer Auftrag mit Kopie von Datei und Bild."""
+    with db() as con:
+        old = get_entry(con, link_id)
+        if not (owns(old) and old["status"] in PRINTED):
+            abort(400)
+        if err := limit_error(con, old["size"] if old["file"] else 0):
+            abort(400, err)
+        file = None
+        if old["file"]:
+            file = secrets.token_hex(16) + "." + old["file"].rsplit(".", 1)[1]
+            shutil.copyfile(os.path.join(MODELS, old["file"]), os.path.join(MODELS, file))
+        new_id = insert(con, title=old["title"], url=old["url"], site=old["site"], file=file,
+                        file_name=old["file_name"], size=old["size"] if file else 0, dims=old["dims"],
+                        volume=old["volume"], qty=parse_qty(request.form), filament=old["filament"],
+                        color=old["color"], color_hex=old["color_hex"])
+        if old["image"]:
+            with open(os.path.join(IMAGES, old["image"]), "rb") as f:
+                save_image(con, new_id, f.read(), old["image"].rsplit(".", 1)[1])
+    return redirect(url_for("entry", link_id=new_id))
+
+
+@app.post("/entry/<int:link_id>/photo")
+def save_photo(link_id):
+    """Foto vom fertigen Druck; der Freund sieht es im Auftrag und bekommt es mit der Mail „Gedruckt“."""
+    f = request.files.get("photo")
+    data = f.read(MAX_IMAGE + 1) if f else b""
+    ext = image_ext(data)
+    if not ext or len(data) > MAX_IMAGE:
+        abort(400, _("Nur JPG, PNG, GIF oder WebP bis 5 MB."))
+    with db() as con:
+        old = get_entry(con, link_id)["photo"]
+        name = f"{link_id}-foto-{secrets.token_hex(4)}.{ext}"   # neuer Name: Browser zeigen nicht das alte Bild
+        with open(os.path.join(IMAGES, name), "wb") as out:
+            out.write(data)
+        con.execute("UPDATE links SET photo = ? WHERE id = ?", (name, link_id))
+        if old:
+            os.remove(os.path.join(IMAGES, old))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/entry/<int:link_id>/status")
+def set_status(link_id):
+    # Status kommt vom Status-Knopf oder (bei den Ablehnungs-Knöpfen) aus der Adresse
+    status = request.form.get("status") or request.args.get("status")
+    if status not in STATUSES:
+        abort(400)
+    reason = ""
+    if status == "abgelehnt":
+        reason = request.form.get("reason", "").strip()
+        if reason not in REASONS:   # Freitext
+            reason = (request.form.get("free") or reason).strip()[:300]
+    with db() as con:
+        old = get_entry(con, link_id)
+        if old["deal"] in DEAL_OPEN and status in ("geplant",) + PRINTED:
+            abort(400, _("Der Preis ist noch nicht abgemacht."))
+        con.execute("UPDATE links SET status = ?, reason = ? WHERE id = ?", (status, reason or None, link_id))
+        if status in ("unterwegs", "zugestellt") and "tracking" in request.form:   # vor der Mail speichern
+            con.execute("UPDATE links SET tracking = ? WHERE id = ?", (request.form["tracking"].strip()[:200] or None, link_id))
+        if status == "abgelehnt":
+            refund(con, link_id)
+        else:
+            settle(con, link_id)
+            if status in ("geplant",) + PRINTED and needs_pay(con, get_entry(con, link_id)):   # abort macht alles rückgängig
+                abort(400, _("Noch nicht bezahlt: Erst die Zahlung bestätigen, das Guthaben aufladen oder einen Preis festlegen."))
+        if old["status"] != status:
+            con.execute("UPDATE links SET archived = NULL WHERE id = ?", (link_id,))   # Frist beginnt neu
+            log_status(con, link_id, status)
+            notify(con, get_entry(con, link_id))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+def public(endpoint, **kw):
+    return (PUBLIC_URL or request.host_url.rstrip("/")) + url_for(endpoint, **kw)
+
+
+def status_mail(con, e, to, lang):
+    title = " ".join(e["title"].split())   # keine Zeilenumbrüche im Betreff
+    with in_lang(lang):
+        ctx = {"e": e, "flow": flow(con, e), "cost": estimate(con, e), "url": public("entry", link_id=e["id"]),
+               "profile_url": public("profile")}
+        msg = build_mail(to, f"#{e['id']:04d} {title}: {status_label(e['status'])}",
+                         render_template("mail_status.txt", **ctx),
+                         lambda cid: render_template("mail_status.html", cid=cid, **ctx))
+    if e["status"] == "gedruckt" and e["photo"]:   # Foto vom fertigen Druck als Anhang
+        ext = e["photo"].rsplit(".", 1)[1]
+        with open(os.path.join(IMAGES, e["photo"]), "rb") as f:
+            msg.add_attachment(f.read(), "image", "jpeg" if ext == "jpg" else ext, filename=f"druck-{e['id']}.{ext}")
+    return msg
+
+
+def notify(con, e):
+    """Status-Mail an den Freund, falls er eine Adresse hinterlegt hat."""
+    if not (mail.configured() and e["user_id"]):
+        return
+    if u := friend_address(con, e):
+        mail.send(status_mail(con, e, u["email"], u["lang"]))
+
+
+def friend_address(con, e):
+    """Adresse und Sprache des Freundes, falls er eine hat und Mails nicht pausiert."""
+    return con.execute("SELECT email, lang FROM users WHERE id = ? AND active = 1 AND mute = 0 "
+                       "AND email IS NOT NULL", (e["user_id"],)).fetchone()
+
+
+def info_mail(e, to, lang, headline, comment=None, friend=False):
+    """Kurze Mail zu einem Auftrag; headline() wird erst in der Sprache des Empfängers aufgerufen."""
+    title = " ".join(e["title"].split())
+    with db() as con:
+        printer = None if friend else printer_name(con, e)
+    with in_lang(lang):
+        ctx = {"e": e, "printer": printer, "headline": headline(), "comment": comment, "url": public("entry", link_id=e["id"]),
+               "profile_url": public("profile") if friend else None}
+        return build_mail(to, f"#{e['id']:04d} {title}: {ctx['headline']}", render_template("mail_info.txt", **ctx),
+                          lambda cid: render_template("mail_info.html", cid=cid, **ctx))
+
+
+def notify_workshop(con, e, headline=None, comment=None):
+    """Mail und/oder ntfy-Nachricht an die Werkstatt, wenn ein Freund etwas einreicht oder schreibt
+    (Adresse und ntfy-Thema in Einstellungen → Werkstatt, beide getrennt pausierbar)."""
+    name = g.user["name"]
+    headline = headline or (lambda: _("Neuer Druckwunsch von {name}", name=name))
+    lang = text_setting(con, "notify_lang")
+    to = text_setting(con, "notify_email")
+    if to and mail.configured() and not text_setting(con, "notify_mute"):
+        mail.send(info_mail(e, to, lang, headline, comment))
+    topic = text_setting(con, "ntfy_url")
+    if topic and not text_setting(con, "ntfy_mute"):
+        ntfy.send(topic, secret_state(con, "NTFY_TOKEN")[0], ntfy_message(e, lang, headline, comment, printer_name(con, e)))
+
+
+def ntfy_message(e, lang, headline, comment=None, printer=None):
+    """Push-Nachricht zu einem Auftrag: Überschrift als Titel, darunter Auftrag und Kommentar oder Filament und Stückzahl.
+    Ein Tipp auf die Nachricht öffnet den Auftrag."""
+    with in_lang(lang):
+        lines = [f"#{e['id']:04d} " + " ".join(e["title"].split())]
+        if printer:
+            lines.append(f"{_('Drucker')}: {printer}")
+        if comment:
+            lines.append(f"„{comment[:500]}“")
+        else:
+            if e["filament"]:
+                lines.append(f"{_('Filament')}: {e['filament']} · {color_name(e['color'])}")
+            lines.append(f"{_('Stückzahl')}: {e['qty'] or 1}")
+        msg = {"title": headline(), "message": "\n".join(lines), "click": public("entry", link_id=e["id"]),
+               "tags": ["speech_balloon" if comment else "printer"]}
+    if PUBLIC_URL:   # Symbol lädt die ntfy-App, also nur mit öffentlicher Adresse
+        msg["icon"] = PUBLIC_URL + url_for("static", filename="icon-192.png")
+    return msg
+
+
+@app.post("/entry/<int:link_id>/comment")
+def add_comment(link_id):
+    """Rückfrage oder Antwort am Auftrag; die jeweils andere Seite bekommt eine Mail."""
+    text = request.form.get("text", "").strip()[:2000]
+    with db() as con:
+        e = get_entry(con, link_id)
+        if text:
+            con.execute("INSERT INTO comments (link_id, user_id, text, at) VALUES (?, ?, ?, ?)",
+                        (link_id, None if g.admin else g.user["id"], text, now(con)))
+            if not g.admin:
+                name = g.user["name"]
+                notify_workshop(con, e, lambda: _("Neuer Kommentar von {name}", name=name), text)
+            elif mail.configured() and e["user_id"]:
+                if u := friend_address(con, e):
+                    mail.send(info_mail(e, u["email"], u["lang"], lambda: _("Neue Nachricht von der Werkstatt"),
+                                        text, friend=True))
+    return redirect(url_for("entry", link_id=link_id) + "#kommentare")
+
+
+@app.post("/entry/<int:link_id>/note")
+def save_note(link_id):
+    with db() as con:
+        get_entry(con, link_id)
+        con.execute("UPDATE links SET note = ? WHERE id = ?", (request.form.get("note", "").strip()[:2000] or None, link_id))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/settings/previews")
+def save_previews():
+    """Zugänge für Link-Vorschauen: leeres Feld = unverändert, Haken „Entfernen“ löscht. Nichts wird je wieder angezeigt."""
+    with db() as con:
+        for key in PREVIEW_KEYS:
+            if request.form.get("clear_" + key):
+                put_secret(con, key, "")
+            elif value := request.form.get(key, "").strip()[:300]:
+                put_secret(con, key, value)
+    return redirect(url_for("settings", tab="verbindungen") + "#vorschau")
+
+
+@app.post("/settings/notify")
+def save_notify():
+    email = request.form.get("notify_email", "").strip()[:200]
+    if email and not EMAIL_RE.match(email):
+        abort(400, _("Das sieht nicht wie eine E-Mail-Adresse aus."))
+    with db() as con:
+        put_setting(con, "notify_email", email)
+        put_setting(con, "notify_mute", "1" if request.form.get("mute") else "")
+        put_setting(con, "notify_lang", g.lang)   # Mails an die Werkstatt in der Sprache, in der sie eingestellt wurde
+    return redirect(url_for("settings", tab="meldungen"))
+
+
+@app.post("/settings/ntfy")
+def save_ntfy():
+    """ntfy-Thema der Werkstatt. Zugang wie bei der Link-Vorschau: verschlüsselt, leer = unverändert, nie wieder angezeigt."""
+    url = request.form.get("ntfy_url", "").strip()[:300]
+    if url and not ntfy.split(url):
+        abort(400, _("Das sieht nicht wie die Adresse eines ntfy-Themas aus, z. B. https://ntfy.example.org/druck."))
+    with db() as con:
+        put_setting(con, "ntfy_url", url)
+        put_setting(con, "ntfy_mute", "1" if request.form.get("mute") else "")
+        put_setting(con, "notify_lang", g.lang)
+        if request.form.get("clear_token"):
+            put_secret(con, "NTFY_TOKEN", "")
+        elif token := request.form.get("ntfy_token", "").strip()[:300]:
+            put_secret(con, "NTFY_TOKEN", token)
+    return redirect(url_for("settings", tab="meldungen") + "#ntfy")
+
+
+@app.post("/settings/ntfy/test")
+def test_ntfy():
+    """Testnachricht sofort schicken und das Ergebnis direkt anzeigen, damit sich Adresse und Zugang prüfen lassen."""
+    with db() as con:
+        url = text_setting(con, "ntfy_url")
+        if not url:
+            abort(400)
+        token = secret_state(con, "NTFY_TOKEN")[0]
+    fail = ntfy.send_now(url, token, {   # außerhalb von db(): bis zu 10 s Wartezeit, keine offene Verbindung
+        "title": _("Testnachricht von PleasePrintit"), "tags": ["printer"],
+        "message": _("Klappt! Hier meldet sich PleasePrintit bei neuen Druckwünschen und Rückfragen."),
+        "click": public("index")})
+    return settings_page("meldungen", ntfy_ok=not fail, ntfy_err=fail), 502 if fail else 200
+
+
+@app.post("/entry/<int:link_id>/model")
+def attach_model(link_id):
+    """Werkstatt hinterlegt (oder ersetzt) die 3D-Datei zu einem Auftrag, z. B. zu einem Link."""
+    f = request.files.get("model")
+    with db() as con:
+        old = get_entry(con, link_id)
+        m = store_model(f) if f and f.filename else None
+        if not m:
+            abort(400, _("Nur echte STL-, 3MF- oder STEP-Dateien bis 100 MB."))
+        con.execute("UPDATE links SET file = ?, file_name = ?, size = ?, volume = ? WHERE id = ?",
+                    (m["file"], m["file_name"], m["size"], m["volume"], link_id))
+        if old["file"]:
+            os.remove(os.path.join(MODELS, old["file"]))
+        if not old["image"]:
+            add_thumbnail(con, link_id, m)
+        settle(con, link_id)
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/entry/<int:link_id>/measure")
+def measure(link_id):
+    """STEP kann der Server nicht vermessen: Die Auftragsseite schickt Volumen und Maße einmalig nach.
+    Nur plausible Werte; sie steuern nur die Kostenschätzung, nicht die Rechte."""
+    try:
+        v = float(request.form.get("volume", ""))
+    except ValueError:
+        abort(400)
+    with db() as con:
+        e = get_entry(con, link_id)
+        if kind(e) != "step" or e["volume"]:
+            abort(409)   # nur STEP, nur einmal
+        b = bed(con)
+        top = MAX_VOLUME if g.admin or not all(b) else min(MAX_VOLUME, b[0] * b[1] * b[2] / 1000)
+        if not 0 < v <= top:
+            abort(400)
+        d = parse_dims(request.form)
+        con.execute("UPDATE links SET volume = ?, dims = ? WHERE id = ?",
+                    (v, e["dims"] or (fmt_dims(d) if d else None), link_id))
+        settle(con, link_id)
+    return "", 204
+
+
+@app.get("/models/<int:link_id>/file")
+def model_file(link_id):
+    download = bool(request.args.get("download"))
+    if download and not g.admin:
+        abort(403)
+    with db() as con:
+        e = get_entry(con, link_id)
+    if not e["file"]:
+        abort(404)
+    return send_from_directory(MODELS, e["file"], mimetype="application/octet-stream",
+                               as_attachment=download, download_name=e["file_name"])
+
+
+# --- „In Slicer öffnen“: Der Slicer holt die Datei selbst, ohne Anmeldung, über einen signierten Link ---
+
+# ponytail: nur Windows/Linux-Schemata; Bambu Studio auf dem Mac braucht bambustudioopen://
+SLICERS = {"orca": ("OrcaSlicer", "orcaslicer://open?file="),
+           "bambu": ("Bambu Studio", "bambustudio://open?file="),
+           "creality": ("Creality Print", "crealityprintlink://open?file=")}
+SLICER_MAX_AGE = 3600   # Sekunden, so lange gilt ein Link ab Aufruf der Auftragsseite
+slicer_signer = URLSafeTimedSerializer(app.secret_key, salt="slicer")
+
+
+def chosen_slicers(con):
+    return [k for k in text_setting(con, "slicers").split(",") if k in SLICERS]
+
+
+def slicer_links(con, e):
+    """[(Name, Link)] für die in den Einstellungen gewählten Slicer; nur mit 3D-Datei."""
+    if not e["file"]:
+        return []
+    url = public("slicer_file", token=slicer_signer.dumps(e["id"]), name=f"auftrag-{e['id']}.{kind(e)}")
+    return [(SLICERS[k][0], SLICERS[k][1] + quote(url, safe="")) for k in chosen_slicers(con)]
+
+
+@app.get("/slicer/<token>/<name>")
+def slicer_file(token, name):
+    """Öffentlich, aber nur mit gültigem, höchstens eine Stunde altem Link; liefert genau eine Datei."""
+    try:
+        link_id = slicer_signer.loads(token, max_age=SLICER_MAX_AGE)
+    except BadSignature:   # auch abgelaufen
+        abort(403)
+    with db() as con:
+        e = con.execute("SELECT file FROM links WHERE id = ?", (link_id,)).fetchone()
+    if not e or not e["file"]:
+        abort(404)
+    return send_from_directory(MODELS, e["file"], mimetype="application/octet-stream")
+
+
+@app.post("/settings/slicers")
+def save_slicers():
+    with db() as con:
+        put_setting(con, "slicers", ",".join(k for k in SLICERS if k in request.form.getlist("slicer")))
+    return redirect(url_for("settings", tab="verbindungen"))
+
+
+@app.post("/links/<int:link_id>/title")
+def rename(link_id):
+    """Titel nachträglich ändern (Besitzer oder Werkstatt); leer geht nicht."""
+    title = request.form.get("title", "").strip()[:200]
+    if not title:
+        abort(400, _("Bitte einen Titel eingeben."))
+    with db() as con:
+        get_entry(con, link_id)   # fremde Aufträge: 404
+        con.execute("UPDATE links SET title = ? WHERE id = ?", (title, link_id))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/links/<int:link_id>/image")
+def replace_image(link_id):
+    f = request.files.get("image")
+    data = f.read(MAX_IMAGE + 1) if f else b""
+    ext = image_ext(data)
+    if not ext or len(data) > MAX_IMAGE:
+        abort(400, _("Nur JPG, PNG, GIF oder WebP bis 5 MB."))
+    with db() as con:
+        save_image(con, link_id, data, ext)
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.get("/img/<name>")
+def image(name):
+    with db() as con:
+        e = con.execute("SELECT id FROM links WHERE image = ? OR photo = ?", (name, name)).fetchone()
+        if not e:
+            abort(404)
+        get_entry(con, e["id"])  # Rechte prüfen
+    return send_from_directory(IMAGES, name)
+
+
+# --- Eigenes Profil (Freunde) -------------------------------------------------
+
+@app.route("/me", methods=["GET", "POST"])
+def profile():
+    if not g.user:
+        return redirect(url_for("index"))
+    msg = err = None
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()[:200]
+        if email and not EMAIL_RE.match(email):
+            err = _("Das sieht nicht wie eine E-Mail-Adresse aus.")
+        else:
+            mute = 1 if request.form.get("mute") else 0
+            with db() as con:
+                con.execute("UPDATE users SET email = ?, mute = ? WHERE id = ?", (email or None, mute, g.user["id"]))
+            msg = _("Gespeichert.") if email else _("E-Mail-Adresse gelöscht – du bekommst keine Mails mehr.")
+            g.user = dict(g.user, email=email or None, mute=mute)
+    with db() as con:
+        ctx = mine(con)
+    return render_template("profile.html", msg=msg, error=err, mail_on=mail.configured(), **ctx), 400 if err else 200
+
+
+def mine(con):
+    """Zahlen fürs Profil: „Für dich gedruckt“ und die eigene Statistik."""
+    credit = pay_mode(con) == "credit" and g.user["prepay"]
+    return {"done": printed(con, g.user["id"]), "st": stats(con, g.user["id"], months=6),
+            "tip": text_setting(con, "tip_url"), "credit": credit, "balance": balance(con, g.user["id"]),
+            "rows": con.execute("SELECT * FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 20",
+                                (g.user["id"],)).fetchall() if credit else []}
+
+
+@app.post("/me/test")
+def test_mail():
+    if not (g.user and g.user["email"] and mail.configured()):
+        abort(400)
+    with db() as con:
+        e = con.execute("SELECT * FROM links WHERE user_id = ? ORDER BY id DESC", (g.user["id"],)).fetchone()
+        if not e:
+            return render_template("profile.html", mail_on=True, **mine(con),
+                                   error=_("Reich zuerst einen Auftrag ein – die Testmail zeigt deinen neuesten.")), 400
+        fail = mail.send_now(status_mail(con, e, g.user["email"], g.lang))
+        ctx = mine(con)
+    return render_template("profile.html", mail_on=True, **ctx, error=fail and _("Versand fehlgeschlagen. Die Werkstatt schaut nach."),
+                           msg=None if fail else _("Testmail an {to} ist raus.", to=g.user["email"])), 502 if fail else 200
+
+
+@app.post("/entry/<int:link_id>/price")
+def set_price(link_id):
+    """Preis von Hand festlegen (0 = kostenlos); leer = wieder automatisch berechnen."""
+    price = form_num("price", 0, 10_000, _("Bitte den Preis als Zahl eingeben, z. B. 12,50."))
+    with db() as con:
+        if get_entry(con, link_id)["paid"]:
+            abort(400, _("Schon bezahlt: Der Preis lässt sich nicht mehr ändern."))
+        offer = request.form.get("offer") == "1"
+        if offer and price is None:
+            abort(400, _("Für ein Angebot brauchst du einen Preis."))
+        con.execute("UPDATE links SET price = ?, deal = ? WHERE id = ?", (price, "offer" if offer else None, link_id))
+        if offer:   # Freund bekommt das Angebot per Mail, antwortet im Auftrag
+            e = get_entry(con, link_id)
+            if mail.configured() and e["user_id"] and (u := friend_address(con, e)):
+                mail.send(info_mail(e, u["email"], u["lang"],
+                                    lambda: _("Angebot der Werkstatt: {price}", price=money(price)), friend=True))
+        else:
+            settle(con, link_id)
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/entry/<int:link_id>/deal")
+def answer_deal(link_id):
+    """Preis aushandeln: Der Freund nimmt das Angebot an oder macht einen Gegenvorschlag, die Werkstatt nimmt ihn an
+    (oder schickt ein neues Angebot über /price). Erst wenn beide einverstanden sind, wird gedruckt und abgebucht."""
+    act = request.form.get("act")
+    with db() as con:
+        e = get_entry(con, link_id)
+        if e["paid"] or e["status"] in PRINTED + ("abgelehnt",) or e["deal"] not in (DEAL_OPEN if g.admin else ("offer",)):
+            abort(400, _("Auf diesen Preis lässt sich gerade nicht antworten. Lade die Seite neu, vielleicht hat sich schon etwas geändert."))
+        if act == "accept":
+            con.execute("UPDATE links SET deal = 'agreed' WHERE id = ?", (link_id,))
+            settle(con, link_id)
+            headline = lambda: _("Preis abgemacht: {price}", price=money(e["price"]))
+        elif act == "counter" and not g.admin:
+            price = form_num("price", 0, 10_000, _("Bitte den Preis als Zahl eingeben, z. B. 12,50."))
+            if price is None:
+                abort(400, _("Bitte den Preis als Zahl eingeben, z. B. 12,50."))
+            con.execute("UPDATE links SET price = ?, deal = 'counter' WHERE id = ?", (price, link_id))
+            con.execute("INSERT INTO comments (link_id, user_id, text, at) VALUES (?, ?, ?, ?)",
+                        (link_id, g.user["id"], f"{_('Gegenvorschlag')}: {money(price)}", now(con)))
+            headline = lambda: _("Gegenvorschlag: {price}", price=money(price))
+        else:
+            abort(400)
+        e = get_entry(con, link_id)
+        if not g.admin:
+            notify_workshop(con, e, headline)
+        elif mail.configured() and e["user_id"] and (u := friend_address(con, e)):
+            mail.send(info_mail(e, u["email"], u["lang"], headline, friend=True))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/entry/<int:link_id>/paid")
+def set_paid(link_id):
+    """Modus „order“: Die Werkstatt bestätigt, dass die Zahlung angekommen ist (oder nimmt den Haken zurück)."""
+    with db() as con:
+        e = get_entry(con, link_id)
+        if pay_mode(con) != "order":
+            abort(400)
+        if request.form.get("paid") == "1":
+            p = price_of(con, e)
+            if p is None:
+                abort(400, _("Erst einen Preis festlegen."))
+            if e["deal"] in DEAL_OPEN:
+                abort(400, _("Der Preis ist noch nicht abgemacht."))
+            con.execute("UPDATE links SET paid = 1, price = ? WHERE id = ?", (p, link_id))
+        else:
+            con.execute("UPDATE links SET paid = 0 WHERE id = ?", (link_id,))
+    return redirect(url_for("entry", link_id=link_id))
+
+
+@app.post("/users/<int:uid>/prepay")
+def toggle_prepay(uid):
+    with db() as con:
+        con.execute("UPDATE users SET prepay = 1 - prepay WHERE id = ?", (uid,))
+        settle_all(con, uid)
+    return redirect(url_for("users"))
+
+
+@app.post("/users/<int:uid>/credit")
+def add_credit(uid):
+    """Guthaben aufladen (Betrag positiv) oder korrigieren (negativ). Das Konto kann nicht ins Minus."""
+    try:
+        amount = round(float(request.form.get("amount", "").strip().replace(",", ".")), 2)
+    except ValueError:
+        abort(400, _("Bitte den Betrag als Zahl eingeben, z. B. 10 oder -5."))
+    if not amount or abs(amount) > 1000:
+        abort(400, _("Der Betrag muss zwischen 0,01 und 1000 liegen (mit Minus zum Abziehen)."))
+    with db() as con:
+        if not con.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+            abort(404)
+        if balance(con, uid) + amount < 0:
+            abort(400, _("Das Guthaben kann nicht unter 0 fallen."))
+        ledger(con, uid, amount, None, request.form.get("note", "").strip()[:100] or ("Aufladung" if amount > 0 else "Korrektur"))
+        settle_all(con, uid)
+    return redirect(url_for("users"))
+
+
+@app.post("/settings/pay")
+def save_pay():
+    mode = request.form.get("pay_mode", "")
+    if mode not in ("", "order", "credit"):
+        abort(400)
+    markup = form_num("pay_markup", 0, 500, _("Bitte den Aufschlag als Zahl eingeben, z. B. 20."))
+    if markup is None:
+        markup = MARKUP
+    with db() as con:
+        put_setting(con, "pay_mode", mode)
+        put_setting(con, "pay_markup", str(markup))
+        for (uid,) in con.execute("SELECT id FROM users WHERE prepay = 1").fetchall():
+            settle_all(con, uid)
+    return redirect(url_for("settings", tab="werkstatt"))
+
+
+# --- Freunde verwalten (nur Administrator) -----------------------------------
+
+@app.get("/stats")
+def stats_page():
+    with db() as con:
+        farm = printer_stats(con) if len(printers(con)) > 1 else []
+        return render_template("stats.html", st=stats(con), farm=farm)
+
+
+@app.get("/users")
+def users():
+    with db() as con:
+        people = con.execute("""
+            SELECT u.*, COUNT(l.id) AS orders, COALESCE(SUM(l.size), 0) AS used
+            FROM users u LEFT JOIN links l ON l.user_id = u.id GROUP BY u.id ORDER BY u.name""").fetchall()
+        invites = con.execute("SELECT token, strftime('%d.%m.%Y', created, 'localtime') AS day FROM invites "
+                              "WHERE used_by IS NULL AND julianday('now') - julianday(created) < ? "
+                              "ORDER BY created DESC", (INVITE_DAYS,)).fetchall()
+        resets = con.execute("SELECT r.token, u.name, strftime('%d.%m. %H:%M', r.created, 'localtime') AS at "
+                             "FROM resets r JOIN users u ON u.id = r.user_id WHERE r.used = 0 "
+                             "AND (julianday('now') - julianday(r.created)) * 24 < ? ORDER BY r.created DESC",
+                             (RESET_HOURS,)).fetchall()
+        done = {p["id"]: printed(con, p["id"]) for p in people}
+        balances = {p["id"]: balance(con, p["id"]) for p in people}
+        mode = pay_mode(con)
+    return render_template("users.html", people=people, done=done, balances=balances, mode=mode, invites=invites, days=INVITE_DAYS,
+                           mail_on=mail.configured(), resets=resets, reset_hours=RESET_HOURS)
+
+
+@app.post("/users/invite")
+def create_invite():
+    with db() as con:
+        con.execute("INSERT INTO invites (token) VALUES (?)", (short_token(con, "invites"),))
+    return redirect(url_for("users"))
+
+
+def short_token(con, table):
+    """5 Zeichen: kurz zum Abtippen; Schutz gegen Raten über die Bremse (FAILS) beim Einlösen."""
+    while True:
+        token = "".join(secrets.choice(INVITE_ALPHABET) for _i in range(INVITE_LEN))
+        if not con.execute(f"SELECT 1 FROM {table} WHERE token = ?", (token,)).fetchone():
+            return token
+
+
+# --- Passwort vergessen: Link per Mail (wenn hinterlegt) oder von der Werkstatt ---------
+
+RESET_HOURS = 24
+
+
+def new_reset(con, uid):
+    token = short_token(con, "resets")
+    con.execute("INSERT INTO resets (token, user_id) VALUES (?, ?)", (token, uid))
+    return token
+
+
+@app.post("/users/<int:uid>/reset")
+def create_reset(uid):
+    with db() as con:
+        if not con.execute("SELECT 1 FROM users WHERE id = ?", (uid,)).fetchone():
+            abort(404)
+        new_reset(con, uid)
+    return redirect(url_for("users"))
+
+
+@app.route("/forgot", methods=["GET", "POST"])
+def forgot():
+    if request.method == "GET":
+        return render_template("forgot.html", mail_on=mail.configured())
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        return render_template("forgot.html", mail_on=mail.configured(),
+                               error=_("Zu viele Versuche. Bitte 15 Minuten warten.")), 429
+    fail(ip)   # jede Anfrage zählt: bremst Massen-Mails und Ausspähen
+    who = request.form.get("who", "").strip()[:200]
+    with db() as con:
+        u = con.execute("SELECT * FROM users WHERE active = 1 AND email IS NOT NULL AND "
+                        "(name = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)", (who, who)).fetchone()
+        if u and who and mail.configured():
+            url = public("reset", token=new_reset(con, u["id"]))
+            ctx = {"name": u["name"], "url": url, "hours": RESET_HOURS}
+            with in_lang(u["lang"]):   # Mail in der Sprache des Empfängers
+                msg = build_mail(u["email"], (look()[1] or "PleasePrintit") + ": " + _("Passwort zurücksetzen"),
+                                 render_template("mail_reset.txt", **ctx),
+                                 lambda cid: render_template("mail_reset.html", cid=cid, **ctx))
+            mail.send(msg)
+    # Immer dieselbe Antwort: verrät nicht, ob es Name oder Adresse gibt
+    return render_template("forgot.html", mail_on=mail.configured(), sent=True)
+
+
+@app.route("/reset/<token>", methods=["GET", "POST"])
+def reset(token):
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        return slowed()
+    token = token.strip().lower()
+    with db() as con:
+        r = con.execute("SELECT r.*, u.name FROM resets r JOIN users u ON u.id = r.user_id "
+                        "WHERE r.token = ? AND r.used = 0 AND u.active = 1 "
+                        "AND (julianday('now') - julianday(r.created)) * 24 < ?", (token, RESET_HOURS)).fetchone()
+        if not r:
+            fail(ip)
+            return render_template("login.html", error=_("Dieser Link ist ungültig oder abgelaufen.")), 404
+        if request.method == "GET":
+            return render_template("reset.html", name=r["name"])
+        pw = request.form.get("password", "")
+        if len(pw) < 8:
+            return render_template("reset.html", name=r["name"], error=_("Passwort: mindestens 8 Zeichen.")), 400
+        con.execute("UPDATE users SET pw = ?, oidc = NULL WHERE id = ?", (generate_password_hash(pw), r["user_id"]))   # auch SSO-Verknüpfung lösen
+        con.execute("UPDATE resets SET used = 1 WHERE user_id = ?", (r["user_id"],))   # alle offenen Links ungültig
+    sign_in(r["user_id"])
+    return redirect(url_for("index"))
+
+
+@app.post("/users/<int:uid>/toggle")
+def toggle_user(uid):
+    with db() as con:
+        con.execute("UPDATE users SET active = 1 - active WHERE id = ?", (uid,))
+    return redirect(url_for("users"))
+
+
+# --- Werkstatt-Einstellungen: Druckbereich, Filamente, Farben (nur Administrator) ---
+
+@app.get("/settings")
+def settings():
+    tab = request.args.get("tab")
+    return settings_page(tab if tab in ("drucker", "filamente", "werkstatt", "meldungen", "verbindungen", "rechtliches") else "drucker")
+
+
+def settings_page(tab, **extra):
+    with db() as con:
+        options = filament_options(con)
+        have = {f["name"].lower() for f, _c in options}
+        loaded = dict(con.execute("SELECT printer_id, GROUP_CONCAT(color_id) FROM printer_colors GROUP BY printer_id").fetchall())
+        return render_template("settings.html", tab=tab, assign_mode=text_setting(con, "assign_mode"),
+                               loaded={k: {int(i) for i in v.split(",")} for k, v in loaded.items()}, bed=bed(con), printers=printers(con), printer_max=PRINTER_MAX,
+                               options=options, random=RANDOM,
+                               types=[t for t in FILAMENT_TYPES if t.lower() not in have],
+                               fill=setting(con, "fill", FILL), imp=impressum_data(con), imp_fields=IMPRESSUM,
+                               archive_days=int(setting(con, "archive_days", ARCHIVE_DAYS)),
+                               max_open=int(setting(con, "max_open", MAX_OPEN)) or MAX_OPEN,
+                               tip=text_setting(con, "tip_url"), notify_email=text_setting(con, "notify_email"),
+                               notify_mute=text_setting(con, "notify_mute"), pay_mode=pay_mode(con),
+                               pay_markup=setting(con, "pay_markup", MARKUP),
+                               mail_on=mail.configured(), prev_state={k: secret_state(con, k)[1] for k in PREVIEW_KEYS}, slicers=SLICERS, chosen=chosen_slicers(con),
+                               datenschutz=text_setting(con, "datenschutz"),
+                               ntfy_url=text_setting(con, "ntfy_url"), ntfy_mute=text_setting(con, "ntfy_mute"),
+                               ntfy_token=secret_state(con, "NTFY_TOKEN")[1],
+                               bambuddy_url=text_setting(con, "bambuddy_url"),
+                               bambuddy_key=secret_state(con, "BAMBUDDY_KEY")[1],
+                               template=i18n.PRIVACY_TEMPLATES.get(g.lang, DATENSCHUTZ_TEMPLATE), **extra)
+
+
+# --- Impressum und Datenschutz (öffentlich; die Werkstatt pflegt beides in den Einstellungen) ---
+
+IMPRESSUM = (("imp_name", "Name", True), ("imp_street", "Straße und Hausnummer", True),
+             ("imp_city", "PLZ und Ort", True), ("imp_email", "E-Mail", True), ("imp_phone", "Telefon", False))
+DATENSCHUTZ_TEMPLATE = i18n.PRIVACY_TEMPLATES["de"] = """Verantwortlich
+Die Person aus dem Impressum.
+
+Was gespeichert wird
+– Konto: Name, Passwort (nur als verschlüsselter Hash), optional E-Mail-Adresse, Sprache
+– Aufträge: Links, hochgeladene 3D-Dateien, Vorschaubilder, gewähltes Filament
+– Ein Anmelde-Cookie (30 Tage) und ein Sprach-Cookie, beide technisch notwendig; keine Tracking- oder Werbe-Cookies
+– Der Server protokolliert kurzzeitig IP-Adressen zum Schutz vor Angriffen
+
+Wozu
+Nur um Druckwünsche anzunehmen, abzuarbeiten und – falls gewünscht – per E-Mail über den Status zu informieren. Keine Weitergabe an Dritte, keine Analyse-Dienste, keine externen Schriften oder Skripte.
+
+Wo
+Auf einem privaten Server in Deutschland. Status-Mails werden über den E-Mail-Anbieter der Werkstatt verschickt.
+
+Deine Rechte
+Auskunft, Berichtigung und Löschung deiner Daten: kurze Nachricht an die Werkstatt genügt. Die E-Mail-Adresse kannst du jederzeit selbst im Profil löschen."""
+
+
+def impressum_data(con):
+    return {k: text_setting(con, k) for k, *_rest in IMPRESSUM}
+
+
+def scramble(data):
+    """Impressum-Daten nicht lesbar ins HTML: JSON → Base64 → umgedreht. static/legal.js setzt es im Browser
+    zusammen. ponytail: hält Adress-Sammler ohne JavaScript ab, keine echte Verschlüsselung."""
+    return base64.b64encode(json.dumps(data, ensure_ascii=False).encode()).decode()[::-1]
+
+
+@app.get("/<any(impressum, datenschutz):page>")
+def legal(page):
+    with db() as con:
+        if page == "impressum":
+            data = impressum_data(con)
+            ctx = {"blob": scramble(data) if data["imp_name"] else ""}
+        else:
+            ctx = {"text": text_setting(con, "datenschutz")}
+    return render_template("legal.html", title=_(page.capitalize()), page=page, **ctx)
+
+
+@app.get("/robots.txt")
+def robots():
+    return "User-agent: *\nDisallow: /\n", 200, {"Content-Type": "text/plain; charset=utf-8"}
+
+
+@app.post("/settings/legal")
+def save_legal():
+    f = request.form
+    with db() as con:
+        values = {k: f.get(k, "").strip()[:200] for k, *_rest in IMPRESSUM}
+        if values["imp_email"] and not EMAIL_RE.match(values["imp_email"]):
+            abort(400, _("Die E-Mail-Adresse im Impressum sieht nicht richtig aus."))
+        ds = f.get("datenschutz", "").strip()[:10000]
+        templates = {t.strip() for t in i18n.PRIVACY_TEMPLATES.values()}
+        values["datenschutz"] = "" if ds in templates else ds   # unveränderte Vorlage nicht veröffentlichen
+        for k, v in values.items():
+            put_setting(con, k, v)
+    return redirect(url_for("settings", tab="rechtliches"))
+
+
+def valid_tip(url):
+    """Trinkgeld-Link: nur https mit echtem Rechnernamen, sonst None. Leer = kein Knopf."""
+    p = urlparse(url)
+    return url if p.scheme == "https" and p.hostname and "." in p.hostname and not p.username else None
+
+
+@app.post("/settings/tip")
+def save_tip():
+    """Link für den Trinkgeld-Knopf, z. B. PayPal.me oder Ko-fi. Die App selbst verarbeitet kein Geld."""
+    url = request.form.get("tip_url", "").strip()[:300]
+    if url and not valid_tip(url):
+        abort(400, _("Bitte eine vollständige Adresse mit https:// eintragen, z. B. https://paypal.me/deinname."))
+    with db() as con:
+        put_setting(con, "tip_url", url)
+    return redirect(url_for("settings", tab="werkstatt"))
+
+
+@app.post("/settings/bed")
+def save_bed():
+    with db() as con:
+        first = con.execute("SELECT id FROM printers ORDER BY position, id LIMIT 1").fetchone()[0]
+        for k in ("bed_x", "bed_y", "bed_z", "fill", "archive_days", "max_open"):
+            if k not in request.form:
+                continue
+            if k.startswith("bed_"):   # Farm: Druckbereich des ersten Druckers (Kern-Formular von früher)
+                con.execute(f"UPDATE printers SET {k} = ? WHERE id = ?", (parse_mm(request.form[k]), first))
+                continue
+            v = form_num(k, 0, {"fill": 100, "archive_days": 3650, "max_open": 1000}[k], digits=3)
+            put_setting(con, k, "" if v is None else str(v))
+    return redirect(url_for("settings", tab="werkstatt" if "archive_days" in request.form or "max_open" in request.form else "drucker"))
+
+
+@app.post("/settings/currency")
+def save_currency():
+    c = request.form.get("currency")
+    if c not in CURRENCIES:
+        abort(400)
+    with db() as con:
+        put_setting(con, "currency", c)
+    return redirect(url_for("settings", tab="werkstatt"))
+
+
+@app.post("/settings/look")
+def save_look():
+    d = request.form.get("design")
+    if d not in DESIGNS:
+        abort(400)
+    with db() as con:
+        put_setting(con, "design", d)
+        put_setting(con, "shop_name", " ".join(request.form.get("shop_name", "").split())[:SHOP_NAME_MAX])
+    return redirect(url_for("settings", tab="werkstatt"))
+
+
+# --- Bambuddy (optional): Spulenliste als Filamente und Farben übernehmen -----
+
+@app.post("/settings/bambuddy")
+def save_bambuddy():
+    url = request.form.get("bambuddy_url", "").strip().rstrip("/")[:300]
+    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+        abort(400, _("Bitte einen Link mit http:// oder https:// eingeben."))
+    with db() as con:
+        put_setting(con, "bambuddy_url", url)
+        if request.form.get("clear_key"):
+            put_secret(con, "BAMBUDDY_KEY", "")
+        elif key := request.form.get("bambuddy_key", "").strip()[:300]:
+            put_secret(con, "BAMBUDDY_KEY", key)
+    return redirect(url_for("settings", tab="verbindungen") + "#bambuddy")
+
+
+def fetch_spools(url, key):
+    """Nicht archivierte Spulen. Ohne SSRF-Sperre und ohne Weiterleitungen, wie bei ntfy: Die Adresse setzt nur
+    die Werkstatt, und Bambuddy steht meist im Heimnetz."""
+    req = urllib.request.Request(url + "/api/v1/inventory/spools",
+                                 headers={"X-API-Key": key, "User-Agent": "PleasePrintit"})
+    with ntfy._open(req, timeout=10) as r:
+        data = json.loads(r.read(5_000_000))
+    if not isinstance(data, list):
+        raise ValueError("unexpected answer")
+    return data
+
+
+def spool_type(material, subtype):
+    """Material und Untersorte von Bambuddy → Sorte aus FILAMENT_TYPES, sonst None."""
+    known = {t.lower(): t for t in FILAMENT_TYPES} | {"pa": "PA (Nylon)", "nylon": "PA (Nylon)"}
+    m = str(material or "").strip().lower()
+    s = str(subtype or "").strip().lower().replace("matte", "matt")
+    return known.get(f"{m} {s}") or known.get(f"{m}-{s}") or known.get(m)
+
+
+def add_spools(con, spools):
+    """Nur ergänzen, nie ändern oder löschen. → (neue Farben, übersprungene Spulen als Text)."""
+    added, skipped = 0, set()
+    for sp in spools:
+        if not isinstance(sp, dict) or sp.get("archived_at"):
+            continue
+        kind_ = spool_type(sp.get("material"), sp.get("subtype"))
+        rgb = "#" + str(sp.get("rgba") or "").lstrip("#")[:6].lower()
+        name = str(sp.get("color_name") or "").strip()[:40] or rgb
+        if not kind_ or not HEX_RE.match(rgb) or name.lower() == RANDOM.lower():
+            skipped.add(" ".join(str(sp[k]) for k in ("material", "subtype", "color_name") if sp.get(k))[:80] or "?")
+            continue
+        con.execute("INSERT OR IGNORE INTO filaments (name, density) VALUES (?, ?)", (kind_, FILAMENT_TYPES[kind_]))
+        fid = con.execute("SELECT id FROM filaments WHERE name = ?", (kind_,)).fetchone()[0]
+        have = {r[0].casefold() for r in con.execute("SELECT name FROM colors WHERE filament_id = ?", (fid,))}
+        if name.casefold() not in have:
+            con.execute("INSERT INTO colors (filament_id, name, hex) VALUES (?, ?, ?)", (fid, name, rgb))
+            added += 1
+    return added, sorted(skipped)
+
+
+@app.post("/settings/bambuddy/import")
+def import_bambuddy():
+    with db() as con:
+        url = text_setting(con, "bambuddy_url")
+        key = secret_state(con, "BAMBUDDY_KEY")[0]
+    if not url:
+        abort(400)
+    try:
+        spools = fetch_spools(url, key)
+    except (OSError, ValueError) as e:
+        app.logger.warning("Bambuddy-Abruf fehlgeschlagen: %s", e)
+        return settings_page("filamente", bb_err=str(e)), 502
+    with WRITE, db() as con:
+        added, skipped = add_spools(con, spools)
+    return settings_page("filamente", bb_added=added, bb_skipped=skipped)
+
+
+@app.post("/settings/printers")
+def add_printer():
+    with db() as con:
+        n = con.execute("SELECT COUNT(*) FROM printers").fetchone()[0]
+        if n >= PRINTER_MAX:
+            abort(400, _("Höchstens {n} Drucker.", n=PRINTER_MAX))
+        name = request.form.get("name", "").strip()[:40] or _("Drucker {n}", n=n + 1)
+        pos = con.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM printers").fetchone()[0]
+        con.execute("INSERT INTO printers (name, bed_x, bed_y, bed_z, position) VALUES (?, ?, ?, ?, ?)",
+                    (name, *[parse_mm(request.form.get(k)) for k in ("bed_x", "bed_y", "bed_z")], pos))
+    return redirect(url_for("settings", tab="drucker"))
+
+
+@app.post("/settings/printers/<int:pid>")
+def save_printer(pid):
+    active = 1 if request.form.get("active") else 0
+    with db() as con:
+        if not con.execute("SELECT 1 FROM printers WHERE id = ?", (pid,)).fetchone():
+            abort(404)
+        name = request.form.get("name", "").strip()[:40] or _("Drucker {n}", n=pid)
+        con.execute("UPDATE printers SET name = ?, bed_x = ?, bed_y = ?, bed_z = ?, active = ? WHERE id = ?",
+                    (name, *[parse_mm(request.form.get(k)) for k in ("bed_x", "bed_y", "bed_z")], active, pid))
+        if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
+            abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))   # abort macht die Änderung rückgängig
+    return redirect(url_for("settings", tab="drucker"))
+
+
+@app.post("/settings/printers/<int:pid>/delete")
+def delete_printer(pid):
+    with db() as con:
+        if con.execute("SELECT COUNT(*) FROM printers").fetchone()[0] <= 1:
+            abort(400, _("Der letzte Drucker lässt sich nicht löschen."))
+        if con.execute("SELECT 1 FROM links WHERE printer_id = ?", (pid,)).fetchone():
+            abort(400, _("Dem Drucker sind noch Aufträge zugeordnet."))
+        con.execute("DELETE FROM printers WHERE id = ?", (pid,))
+        if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
+            abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))
+    return redirect(url_for("settings", tab="drucker"))
+
+
+@app.post("/settings/filaments")
+def add_filament():
+    name = request.form.get("name", "")
+    if name not in FILAMENT_TYPES:
+        abort(400)
+    with db() as con:   # schon vorhanden → nichts tun (Name ist UNIQUE)
+        con.execute("INSERT OR IGNORE INTO filaments (name, density) VALUES (?, ?)", (name, FILAMENT_TYPES[name]))
+    return redirect(url_for("settings", tab="filamente"))
+
+
+@app.post("/settings/filaments/<int:fid>/delete")
+def delete_filament(fid):
+    with db() as con:
+        con.execute("DELETE FROM filaments WHERE id = ?", (fid,))   # Farben fallen mit weg (CASCADE)
+    return redirect(url_for("settings", tab="filamente"))
+
+
+@app.post("/settings/filaments/<int:fid>/price")
+def save_filament_price(fid):
+    vals = []
+    for k, top in (("density", 10), ("price_kg", 1000)):
+        vals.append(form_num(k, 0, top) or None)   # leer oder 0 = nicht gesetzt
+    with db() as con:
+        con.execute("UPDATE filaments SET density = ?, price_kg = ? WHERE id = ?", (*vals, fid))
+    return redirect(url_for("settings", tab="filamente"))
+
+
+@app.post("/settings/filaments/<int:fid>/colors")
+def add_color(fid):
+    name = request.form.get("name", "").strip()[:40]
+    hex_ = request.form.get("hex", "")
+    if not name or not HEX_RE.match(hex_) or name.lower() == RANDOM.lower():
+        abort(400)
+    with db() as con:
+        if not con.execute("SELECT 1 FROM filaments WHERE id = ?", (fid,)).fetchone():
+            abort(404)
+        con.execute("INSERT INTO colors (filament_id, name, hex) VALUES (?, ?, ?)", (fid, name, hex_.lower()))
+    return redirect(url_for("settings", tab="filamente"))
+
+
+@app.post("/settings/colors/<int:cid>/delete")
+def delete_color(cid):
+    with db() as con:
+        con.execute("DELETE FROM colors WHERE id = ?", (cid,))
+    return redirect(url_for("settings", tab="filamente"))

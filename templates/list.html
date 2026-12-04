@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, badge, nr, filament_chip, thumb, grams, printer with context %}
+{% block body %}
+<div class="pagehead rise">
+  <div><p class="eyebrow">{{ _('Werkstatt · Archiv') if arch else _('Werkstatt · Warteschlange') if g.admin else _('Hallo {name}', name=g.user.name) }}</p>
+    <h1>{{ _('Archiv') if arch else _('Aufträge') if g.admin else _('Meine Aufträge') }}<span class="count">{{ '%02d'|format(entries|length) }}</span></h1></div>
+  <a class="btn btn-primary" href="{{ url_for('new') }}">{{ icon('plus') }}{{ _('Neuer Auftrag') }}</a>
+</div>
+
+{% set total = counts.values()|sum %}
+{% if total %}
+<nav class="tabs rise" style="--i:1" aria-label="{{ _('Nach Status filtern') }}">
+  {% set keep = f.to_dict() %}{% set _x = keep.pop('status', None) %}
+  <a class="tab" href="{{ url_for('index', **keep) }}"{% if not f.status %} aria-current="page"{% endif %}>{{ _('Alle') }}<span class="n">{{ total }}</span></a>
+  {% for s in statuses %}<a class="tab" href="{{ url_for('index', status=s, **keep) }}"{% if f.status == s %} aria-current="page"{% endif %}>{{ status_label(s) }}<span class="n">{{ counts.get(s, 0) }}</span></a>{% endfor %}
+</nav>
+{% endif %}
+
+{% if g.admin %}
+<form class="filters card rise{{ ' wide' if arch }}" style="--i:2" method="get">
+  {% if f.status %}<input type="hidden" name="status" value="{{ f.status }}">{% endif %}
+  {% if arch %}<input type="hidden" name="archiv" value="1">{% endif %}
+  <div class="search">{{ icon('search') }}<input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('Titel, Link, Datei oder Freund …') }}" aria-label="{{ _('Suchen') }}"></div>
+  <select name="user" aria-label="{{ _('Person') }}"><option value="">{{ _('Alle Personen') }}</option>
+    <option value="0" {{ 'selected' if f.user == '0' }}>{{ _('Ich selbst') }}</option>
+    {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if f.user == p.id|string }}>{{ p.name }}</option>{% endfor %}</select>
+  <select name="kind" aria-label="{{ _('Art') }}"><option value="">{{ _('Links & Dateien') }}</option>
+    <option value="link" {{ 'selected' if f.kind == 'link' }}>{{ _('Nur Links') }}</option>
+    <option value="file" {{ 'selected' if f.kind == 'file' }}>{{ _('Nur Dateien') }}</option></select>
+  {% if farm %}<select name="drucker" aria-label="{{ _('Drucker') }}"><option value="">{{ _('Alle Drucker') }}</option>
+    <option value="0" {{ 'selected' if f.drucker == '0' }}>{{ _('Nicht zugewiesen') }}</option>
+    {% for p in farm %}<option value="{{ p.id }}" {{ 'selected' if f.drucker == p.id|string }}>{{ p.name }}</option>{% endfor %}</select>{% endif %}
+  {% if arch %}<input type="date" name="von" value="{{ f.von }}" aria-label="{{ _('Eingereicht ab') }}" title="{{ _('Eingereicht ab') }}">
+  <input type="date" name="bis" value="{{ f.bis }}" aria-label="{{ _('Eingereicht bis') }}" title="{{ _('Eingereicht bis') }}">{% endif %}
+  <button class="btn">{{ _('Filtern') }}</button>
+</form>
+{% if entries %}
+<form id="bulk" class="bulk" method="post" action="{{ url_for('archive') }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+  {% if arch %}<button class="btn" name="action" value="restore">{{ icon('back') }}{{ _('Ausgewählte zurückholen') }}</button>
+  {% else %}<button class="btn" name="action" value="archive">{{ icon('archive') }}{{ _('Ausgewählte archivieren') }}</button>{% endif %}
+</form>
+{% endif %}
+{% endif %}
+
+{% if entries %}
+<ul class="orders">
+{% for e in entries %}{% set c = costs[e.id] %}<li class="rise{{ ' select-row' if g.admin }}" style="--i:{{ [loop.index0, 10]|min + 3 }}">
+  {% if g.admin %}<input type="checkbox" name="id" value="{{ e.id }}" form="bulk" aria-label="{{ _('Auftrag {nr} auswählen', nr='%04d'|format(e.id)) }}">{% endif %}
+  <a class="order" data-s="{{ e.status }}" href="{{ url_for('entry', link_id=e.id) }}">
+    {{ thumb(e) }}
+    <span style="min-width:0"><span class="order-head">{{ nr(e) }}{{ badge(e.status) }}{% set p = pays[e.id] %}{% if p and (p.needs or p.paid) %}<span class="chip">{{ icon('coin') }}{{ _('bezahlt') if p.paid else cur() ~ ' ' ~ _('offen') }}</span>{% endif %}{% if e.filament %}{{ filament_chip(e) }}{% endif %}{% if farm and e.printer_id in printer_names %}<span class="chip">{{ printer_names[e.printer_id] }}</span>{% endif %}</span>
+      <span class="order-title">{{ e.title }}</span>
+      <span class="meta">
+        {%- if g.admin %}<span>{{ icon('users') }}{{ e.user_name or _('ich') }}</span>{% endif %}
+        {%- if kind(e) %}<span>{{ icon('file') }}{{ e.file_name }}</span>{% else %}<span>{{ icon('link') }}{{ e.site or domain(e.url) }}</span>{% endif %}
+        {%- if e.qty > 1 %}<span>{{ icon('layers') }}{{ _('{n} Stück', n=e.qty) }}</span>{% endif %}
+        {%- if c %}<span>{{ icon('scale') }}{{ grams(c) }}</span>{% endif %}
+        {%- if e.created %}<span>{{ icon('clock') }}{{ e.created }}</span>{% endif %}</span></span>
+    <span class="aside"><span class="price">{{ money(c[1]) if c and c[1] is not none else '' }}</span>{{ icon('go', cls='go') }}</span>
+  </a></li>{% endfor %}
+</ul>
+{% elif arch and f|length == 1 %}
+<div class="card empty rise"><h2>{{ _('Das Archiv ist leer') }}</h2><p>{{ _('Gedruckte und abgelehnte Aufträge landen hier nach der Frist aus den Einstellungen oder per Knopf.') }}</p></div>
+{% elif f %}
+<div class="card empty rise"><h2>{{ _('Nichts gefunden') }}</h2><p>{{ _('Keine Aufträge passen zu diesem Filter.') }}</p>
+  <a class="btn" href="{{ url_for('index', archiv=1) if arch else url_for('index') }}">{{ _('Filter zurücksetzen') }}</a></div>
+{% else %}
+<div class="card empty rise">{{ printer() }}
+  <h2>{{ _('Noch nichts in der Warteschlange') }}</h2>
+  <p style="margin-bottom:var(--s4)">{{ _('Ein Link (Printables, Instagram, Etsy …) oder eine STL-, 3MF- oder STEP-Datei genügt.') }}</p>
+  <a class="btn btn-primary" href="{{ url_for('new') }}">{{ icon('plus') }}{{ _('Ersten Wunsch einreichen') }}</a></div>
+{% endif %}
+{% endblock %}

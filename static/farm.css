@@ -1,0 +1,12 @@
+/* PleasePrintit Farm – gleiches Design wie der Kern, aber türkiser Akzent statt orange.
+   Damit sind beide Editionen auf Screenshots (z. B. in Issues) sofort zu unterscheiden. Nur Farben, keine Layout-Änderungen. */
+:root{--brand:#0d9488;--signal:#0f766e;--signal-hover:#115e59;--on-signal:#fff;--signal-soft:#d5f3ef}
+:root[data-theme=dark]{--brand:#2dd4bf;--signal:#2dd4bf;--signal-hover:#5eead4;--on-signal:#042f2e;--signal-soft:#0f2f2c}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--brand:#2dd4bf;--signal:#2dd4bf;--signal-hover:#5eead4;--on-signal:#042f2e;--signal-soft:#0f2f2c}}
+.swatch.random{background:conic-gradient(#0d9488,#e6c229,#2bb673,#2b8fe6,#9b5de5,#0d9488)}
+.flow li.done::before{background:repeating-linear-gradient(180deg,var(--brand) 0 2px,#7ee7dc 2px 3px,var(--brand) 3px 4px)}
+.flow li.stop::before{background:repeating-linear-gradient(180deg,var(--abgelehnt) 0 2px,#ff8a8a 2px 3px,var(--abgelehnt) 3px 4px)}
+.edition{margin-left:.45rem;padding:.12rem .5rem;border-radius:99px;background:var(--signal);color:var(--on-signal);font:700 .62rem var(--font-mono);letter-spacing:.1em;text-transform:uppercase;align-self:center}
+.printer{padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.printer.off{opacity:.6}
+.printer .grow,.printer-add .grow{flex:2 1 14rem}
