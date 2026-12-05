@@ -1,0 +1,12 @@
+# Optional: 3D-Dateien auf einem eigenen Ordner oder Laufwerk statt in ./data/models.
+# In .env:  MODELS_PATH=/mnt/platte/3d-daten
+#           COMPOSE_FILE=compose.yaml:compose.models.yaml
+# Ergänzt compose.yaml (nicht für compose.dockhand.yaml gedacht).
+# Der Ordner muss uid 1000 gehören. Vorhandene Dateien vorher aus data/models dorthin verschieben.
+services:
+  app:
+    volumes:
+      - ${MODELS_PATH:?MODELS_PATH fehlt in .env}:/data/models
+  backup:
+    volumes:
+      - ${MODELS_PATH:?MODELS_PATH fehlt in .env}:/data/models:ro

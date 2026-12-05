@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import struct
+import tarfile
 import tempfile
 
 tmp = tempfile.mkdtemp()
@@ -883,6 +884,11 @@ assert "USD" in _h and "Neues Angebot" in _h, "Währung USD im Auftrag"
 assert "USD" in admin.get("/settings?tab=werkstatt").data.decode()
 with A.app.test_request_context():
     assert A.money(12.5) == "12,50 USD"
+assert admin.post("/settings/currency", data={"currency": "SAR"}).status_code == 302
+assert 'value="SAR" selected' in admin.get("/settings?tab=werkstatt").data.decode()
+assert "SAR/kg" in admin.get("/settings?tab=filamente").data.decode()
+with A.app.test_request_context():
+    assert A.money(12.5) == "12,50 SAR"
 assert admin.post("/settings/currency", data={"currency": "EUR"}).status_code == 302
 # Aussehen: Design und Werkstattname (nur Werkstatt), ungültiges Design abgelehnt, Name wird escaped und gekürzt
 assert "Werkstatt: Türkis, Datenblatt" in admin.get("/settings?tab=werkstatt").data.decode()
@@ -1153,6 +1159,54 @@ assert sorted(codes) == [302, 404], codes
 assert sql("SELECT COUNT(*) FROM users WHERE name LIKE 'zwilling%'")[0][0] == 1
 assert not A.WRITE._is_owned()
 
+# Systemsicherung: nur Werkstatt mit Passwort, ohne 3D-Dateien; Wiederherstellen ersetzt den Stand, Müll ändert nichts
+assert ben.post("/settings/backup/download", data={"password": "adminpw"}).status_code == 403
+assert admin.post("/settings/backup/download", data={"password": "falsch"}).status_code == 403
+A.FAILS.clear()
+open(os.path.join(A.IMAGES, "sicher.png"), "wb").write(b"bild")
+open(os.path.join(A.MODELS, "gross.stl"), "wb").write(b"modell")
+r = admin.post("/settings/backup/download", data={"password": "adminpw"})
+saved = r.data
+r.close()
+with tarfile.open(fileobj=io.BytesIO(saved), mode="r:gz") as t_:
+    names = t_.getnames()
+assert "app.db" in names and "images/sicher.png" in names and not any(n.startswith("models") for n in names), names
+
+
+def restore(data, pw="adminpw", who=None):
+    return (who or admin).post("/settings/backup/restore", data={"password": pw, "backup": (io.BytesIO(data), "s.tar.gz")})
+
+
+def archive(*entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t_:
+        for name, content in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            t_.addfile(info, io.BytesIO(content))
+    return buf.getvalue()
+
+
+sqlite3.connect(A.DB, isolation_level=None).execute("INSERT INTO settings (key, value) VALUES ('probe', 'neu')")
+os.remove(os.path.join(A.IMAGES, "sicher.png"))
+assert restore(saved, who=ben).status_code == 403
+assert restore(saved, pw="falsch").status_code == 403
+A.FAILS.clear()
+for bad in (b"kein archiv", archive(("../raus.txt", b"x")), archive(("app.db", b"kaputt")), archive(("images/a.png", b"x"))):
+    assert restore(bad).status_code == 400
+assert sqlite3.connect(A.DB).execute("SELECT 1 FROM settings WHERE key = 'probe'").fetchone()
+assert ben.get("/new").status_code == 200
+assert restore(saved).status_code == 200
+assert ben.get("/new").status_code == 302, "alte Sitzung gilt nach dem Wiederherstellen nicht mehr"
+for c_, n_ in ((anna, "anna"), (ben, "ben")):   # neu anmelden, ohne die Passwörter der früheren Schritte zu kennen
+    with c_.session_transaction() as s_:
+        s_["uid"] = sqlite3.connect(A.DB).execute("SELECT id FROM users WHERE name = ?", (n_,)).fetchone()[0]
+        s_["epoch"] = sqlite3.connect(A.DB).execute("SELECT value FROM settings WHERE key = 'session_epoch'").fetchone()[0]
+assert not sqlite3.connect(A.DB).execute("SELECT 1 FROM settings WHERE key = 'probe'").fetchone()
+assert open(os.path.join(A.IMAGES, "sicher.png"), "rb").read() == b"bild"
+assert any(n.startswith("vor-wiederherstellung-") for n in os.listdir(tmp))
+os.remove(os.path.join(A.IMAGES, "sicher.png"))
+os.remove(os.path.join(A.MODELS, "gross.stl"))
 # Bambuddy: nur die Werkstatt; übernimmt neue Farben, ändert nichts doppelt, meldet Unbekanntes
 assert ben.post("/settings/bambuddy", data={"bambuddy_url": "http://x"}).status_code == 403
 assert ben.post("/settings/bambuddy/import").status_code == 403
@@ -1171,4 +1225,40 @@ assert "0 neue Farben" in admin.post("/settings/bambuddy/import").data.decode()
 assert sql("SELECT f.name, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id WHERE c.name LIKE 'Test%' ORDER BY c.name") \
     and [tuple(r) for r in sql("SELECT f.name, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id "
                                "WHERE c.name LIKE 'Test%' ORDER BY c.name")] == [("PLA Matt", "#0000ff"), ("PETG", "#ff0000")]
+# Spoolman: nur Werkstatt; neue Farben, leere für Freunde weg, Preis nur wenn teurer und gleiche Währung
+assert ben.post("/settings/spoolman", data={"spoolman_url": "http://x"}).status_code == 403
+assert ben.post("/settings/spoolman/import").status_code == 403
+assert admin.post("/settings/spoolman", data={"spoolman_url": "file:///etc"}).status_code == 400
+assert admin.post("/settings/spoolman", data={"spoolman_url": "http://spool.lan:7912/"}).status_code == 302
+assert admin.post("/settings/currency", data={"currency": "EUR"}).status_code == 302
+
+
+def spool(name, left, price=None, material="ASA", archived=False):
+    return {"remaining_weight": left, "price": price, "archived": archived,
+            "filament": {"material": material, "name": name, "color_hex": "AA11BB", "weight": 1000, "price": None}}
+
+
+stock = [spool("Spool-Lila", 500, 30), spool("Spool-Lila", 0, 99), spool("Spool-Grau", 800, 20), spool("Spool-Weg", 0),
+         spool("Holzig", 100, material="Holz")]
+A.fetch_spoolman = lambda url: (stock, "EUR")
+page = admin.post("/settings/spoolman/import").data.decode()
+assert "2 neue Farben, 1 Preise" in page and "Holz Holzig" in page, page[page.find("Aus Spoolman"):][:300]
+aid = sql("SELECT id FROM filaments WHERE name = 'ASA'")[0][0]
+assert sql("SELECT price_kg FROM filaments WHERE id = ?", aid)[0][0] == 30
+sqlite3.connect(A.DB, isolation_level=None).execute("UPDATE filaments SET price_kg = 40 WHERE id = ?", (aid,))
+stock[2] = spool("Spool-Grau", None, 20, archived=True)
+page = admin.post("/settings/spoolman/import").data.decode()
+assert sql("SELECT price_kg FROM filaments WHERE id = ?", aid)[0][0] == 40, "billiger überschreibt nicht"
+assert "1 Farben leer" in page and "leer, für Freunde ausgeblendet" in page and "Spool-Grau" in page
+friend_page = ben.get("/new").data.decode()
+assert "Spool-Lila" in friend_page and "Spool-Grau" not in friend_page
+grey = sql("SELECT id FROM colors WHERE name = 'Spool-Grau'")[0][0]
+assert ben.post("/orders", data={"url": "http://127.0.0.1/x", "choice": f"c:{grey}"}).status_code == 400
+A.fetch_spoolman = lambda url: ([spool("Spool-Grau", 300, 90)], "USD")
+page = admin.post("/settings/spoolman/import").data.decode()
+assert "Spoolman rechnet in USD" in page and sql("SELECT price_kg FROM filaments WHERE id = ?", aid)[0][0] == 40
+assert "Spool-Grau" in ben.get("/new").data.decode(), "wieder da"
+sqlite3.connect(A.DB, isolation_level=None).execute("UPDATE colors SET empty = 1 WHERE id = ?", (grey,))
+assert admin.post("/settings/spoolman", data={"spoolman_url": ""}).status_code == 302
+assert not sql("SELECT 1 FROM colors WHERE empty")
 print("OK")

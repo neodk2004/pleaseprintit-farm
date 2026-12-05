@@ -151,6 +151,23 @@
   </form>
 </section>
 
+<section class="card rise" id="sicherung" style="--i:3">
+  <h3>{{ icon('layers') }} {{ _('Sicherung des Systems') }}</h3>
+  <p class="hint" style="margin-bottom:var(--s3)">{{ _('Konten, Aufträge, Einstellungen, Guthaben und Bilder. 3D-Dateien sind nicht enthalten. Die Datei enthält E-Mail-Adressen und Passwort-Hashes, bewahre sie sicher auf.') }}</p>
+  {% if restored %}<p class="hint" role="status">{{ _('Wiederhergestellt. Gespeicherte Zugänge (API-Schlüssel) musst du neu eingeben, falls sich der SECRET_KEY geändert hat.') }}</p>{% endif %}
+  <form class="row" method="post" action="{{ url_for('download_backup') }}">
+    <label style="max-width:16rem">{{ _('Admin-Passwort') }} <input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn btn-primary">{{ _('Sicherung herunterladen') }}</button>
+  </form>
+  <h4>{{ _('Wiederherstellen') }}</h4>
+  <p class="hint" style="margin-bottom:var(--s3)">{{ _('Ersetzt alle Konten, Aufträge und Einstellungen durch den Stand der Sicherung. Der bisherige Stand wird vorher als vor-wiederherstellung-….tar.gz im Datenordner abgelegt.') }}</p>
+  <form class="row" method="post" action="{{ url_for('restore_backup') }}" enctype="multipart/form-data">
+    <label>{{ _('Sicherungsdatei (.tar.gz, bis 100 MB)') }} <input type="file" name="backup" accept=".gz,application/gzip" required></label>
+    <label style="max-width:16rem">{{ _('Admin-Passwort') }} <input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn">{{ _('Wiederherstellen') }}</button>
+  </form>
+</section>
+
 {% elif tab == 'meldungen' %}
 <section class="card rise" id="benachrichtigung" style="--i:2">
   <h3>{{ icon('mail') }} {{ _('Benachrichtigung') }}</h3>
@@ -185,6 +202,15 @@
 </section>
 
 {% elif tab == 'verbindungen' %}
+<section class="card rise" id="spoolman" style="--i:3">
+  <h3>{{ icon('spool') }} {{ _('Spoolman (optional)') }}</h3>
+  <p class="hint" style="margin-bottom:var(--s3)">{{ _('Sorten, Farben, Bestand und Preise aus deinem Spoolman übernehmen. Der Knopf dafür steht unter „Filamente“.') }}</p>
+  <form class="row" method="post" action="{{ url_for('save_spoolman') }}">
+    <label class="grow">{{ _('Adresse von Spoolman') }} <input type="url" name="spoolman_url" maxlength="300" value="{{ spoolman_url }}" placeholder="http://192.168.1.10:7912"></label>
+    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+  </form>
+</section>
+
 <section class="card rise" id="bambuddy" style="--i:3">
   <h3>{{ icon('spool') }} {{ _('Bambuddy (optional)') }}</h3>
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Filamente und Farben aus deinem Bambuddy übernehmen. Der API-Schlüssel braucht nur das Recht „Read Status“, er wird verschlüsselt gespeichert und nie wieder angezeigt. Der Knopf zum Übernehmen steht unter „Filamente“.') }}</p>
@@ -236,6 +262,12 @@
     {% if bb_skipped %}{{ _('Übersprungen (unbekannte Sorte oder keine Farbe):') }} {{ bb_skipped|join(', ') }}{% endif %}</p>{% endif %}
   {% if bambuddy_url %}<form method="post" action="{{ url_for('import_bambuddy') }}"><button class="btn">{{ icon('plus') }}{{ _('Aus Bambuddy übernehmen') }}</button></form>{% endif %}
 
+  {% if sm_err %}<p class="err" role="alert">{{ icon('info') }}{{ _('Abruf von Spoolman fehlgeschlagen:') }} {{ sm_err }}</p>{% endif %}
+  {% if sm_added is defined %}<p class="hint" role="status">{{ _('Aus Spoolman: {n} neue Farben, {p} Preise geändert, {e} Farben leer.', n=sm_added, p=sm_updated, e=sm_empty) }}
+    {% if sm_currency %}{{ _('Keine Preise übernommen: Spoolman rechnet in {c}.', c=sm_currency) }}{% endif %}
+    {% if sm_skipped %}{{ _('Übersprungen (unbekannte Sorte oder keine Farbe):') }} {{ sm_skipped|join(', ') }}{% endif %}</p>{% endif %}
+  {% if spoolman_url %}<form method="post" action="{{ url_for('import_spoolman') }}"><button class="btn">{{ icon('plus') }}{{ _('Aus Spoolman übernehmen') }}</button></form>{% endif %}
+
   {% for f, colors in options %}
   <div class="filament">
     <div class="filament-head">
@@ -252,6 +284,7 @@
     <ul class="chips">
       {% for value, name, hex in colors %}
       <li class="chip">{% if hex %}<span class="swatch" style="background:{{ hex }}"></span>{{ name }}{% else %}<span class="swatch random"></span>{{ _('Random – freie Wahl') }}{% endif %}
+        {% if value in empty_colors %}<small class="hint">{{ _('leer, für Freunde ausgeblendet') }}</small>{% endif %}
         {% if hex %}<form method="post" action="{{ url_for('delete_color', cid=value[2:]) }}"><button class="btn-link" aria-label="{{ _('Farbe {name} löschen', name=name) }}">×</button></form>{% endif %}
       </li>
       {% endfor %}

@@ -17,21 +17,32 @@ DATA, OUT = "/data", "/backups"   # Volumes aus compose.server.yaml
 KEEP = 14                        # so viele Sicherungen bleiben liegen
 
 
-def backup():
-    target = os.path.join(OUT, f"pleaseprintit-{datetime.now():%Y-%m-%d_%H%M}.tar.gz")
-    with tempfile.TemporaryDirectory() as tmp:
-        snap = os.path.join(tmp, "app.db")
-        src = sqlite3.connect(f"file:{DATA}/app.db?mode=ro", uri=True)
-        dst = sqlite3.connect(snap)
-        src.backup(dst)            # in sich stimmige Kopie, auch während die App schreibt
+def copy_db(source, target):
+    """In sich stimmige Kopie, auch während die App schreibt."""
+    src, dst = sqlite3.connect(source), sqlite3.connect(target)
+    try:
+        src.backup(dst)
+    finally:
         dst.close()
         src.close()
-        with tarfile.open(target + ".part", "w:gz") as tar:
+
+
+def write_archive(fileobj, data, folders):
+    with tempfile.TemporaryDirectory() as tmp:
+        snap = os.path.join(tmp, "app.db")
+        copy_db(os.path.join(data, "app.db"), snap)
+        with tarfile.open(fileobj=fileobj, mode="w:gz") as tar:
             tar.add(snap, "app.db")
-            for folder in ("images", "models"):
-                if os.path.isdir(os.path.join(DATA, folder)):
-                    tar.add(os.path.join(DATA, folder), folder)
-        os.replace(target + ".part", target)
+            for folder in folders:
+                if os.path.isdir(os.path.join(data, folder)):
+                    tar.add(os.path.join(data, folder), folder)
+
+
+def backup():
+    target = os.path.join(OUT, f"pleaseprintit-{datetime.now():%Y-%m-%d_%H%M}.tar.gz")
+    with open(target + ".part", "wb") as f:
+        write_archive(f, DATA, ("images", "models"))
+    os.replace(target + ".part", target)
     for old in sorted(glob.glob(os.path.join(OUT, "pleaseprintit-*.tar.gz")))[:-KEEP]:
         os.remove(old)
     return target

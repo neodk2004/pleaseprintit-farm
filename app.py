@@ -2,6 +2,7 @@ import base64
 import functools
 import hashlib
 import hmac
+import http.client
 import io
 import json
 import os
@@ -9,9 +10,12 @@ import re
 import secrets
 import shutil
 import sqlite3
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
+import zlib
 from collections import Counter
 from datetime import date, datetime
 from urllib.parse import quote, urlparse
@@ -20,11 +24,12 @@ from authlib.integrations.flask_client import OAuth
 from cryptography.fernet import Fernet, InvalidToken
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from PIL import Image
-from flask import Flask, abort, g, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, abort, g, redirect, render_template, request, send_file, send_from_directory, session, url_for
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import backup
 import i18n
 import mail
 import ntfy
@@ -85,6 +90,8 @@ def db():
             link_id INTEGER, note TEXT, at TEXT NOT NULL);   -- Guthaben-Konto: Summe der Beträge = Kontostand
     """)
     con.execute("PRAGMA foreign_keys = ON")
+    if "empty" not in {r["name"] for r in con.execute("PRAGMA table_info(colors)")}:
+        con.execute("ALTER TABLE colors ADD COLUMN empty INTEGER NOT NULL DEFAULT 0")   # 1 = laut Spoolman aufgebraucht
     if "email" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN email TEXT")   # freiwillig, für Status-Mails
     if "lang" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
@@ -571,7 +578,8 @@ def filament_options(con):
     """[(filament, [(wert, farbname, hex), …]), …] für das Auswahlfeld; Random immer zuerst."""
     out = []
     for f in con.execute("SELECT * FROM filaments ORDER BY name").fetchall():
-        colors = con.execute("SELECT * FROM colors WHERE filament_id = ? ORDER BY name", (f["id"],)).fetchall()
+        colors = con.execute("SELECT * FROM colors WHERE filament_id = ? AND (empty = 0 OR ?) ORDER BY name",
+                             (f["id"], g.admin)).fetchall()
         out.append((f, [(f"r:{f['id']}", RANDOM, None)] +
                     [(f"c:{c['id']}", c["name"], c["hex"]) for c in colors]))
     return out
@@ -584,7 +592,7 @@ def parse_choice(con, value):
         return None
     if kind_ == "c":
         r = con.execute("SELECT f.name AS f, c.name AS c, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id "
-                        "WHERE c.id = ?", (int(ident),)).fetchone()
+                        "WHERE c.id = ? AND (c.empty = 0 OR ?)", (int(ident), g.admin)).fetchone()
         return (r["f"], r["c"], r["hex"]) if r else None
     if kind_ == "r":
         r = con.execute("SELECT name FROM filaments WHERE id = ?", (int(ident),)).fetchone()
@@ -650,7 +658,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ADMIN_ONLY = {"printer_image", "save_previews", "save_currency", "save_look", "set_status", "attach_model", "users", "create_invite", "toggle_user", "settings", "save_bed",
               "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
               "save_legal", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
-              "save_bambuddy", "import_bambuddy", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
+              "save_bambuddy", "import_bambuddy", "save_spoolman", "import_spoolman", "download_backup", "restore_backup", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
               "add_printer", "save_printer", "delete_printer", "assign_printer",
               "save_assign", "save_printer_colors"}
 # Ablehnungsgründe: kurz für die Werkstatt (wird gespeichert) → ausformuliert für den Freund (Seite + Mail)
@@ -732,7 +740,7 @@ def form_num(name, lo, hi, msg=None, digits=2):
         abort(400, msg or _("Bitte eine Zahl eingeben."))
 
 
-CURRENCIES = ("EUR", "USD", "GBP", "CHF", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK")
+CURRENCIES = ("EUR", "USD", "GBP", "CHF", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK", "SAR")
 
 
 def cur_code():
@@ -776,6 +784,8 @@ def load_user():
     if uid := session.get("uid"):
         with db() as con:
             g.user = con.execute("SELECT * FROM users WHERE id = ? AND active = 1", (uid,)).fetchone()
+            if session.get("epoch", "") != text_setting(con, "session_epoch"):
+                g.user = None   # Stand wurde zurückgespielt: dieselbe ID kann jetzt jemand anderem gehören
         if not g.user:
             session.clear()
     g.lang = pick_lang()
@@ -794,7 +804,7 @@ def load_user():
 # eingelöst oder abgebucht werden. SLOW wartet auf fremde Server und sperrt selbst nur beim Speichern.
 # ponytail: ein Schloss für alles, gilt nur in EINEM Prozess (nie --workers > 1); feiner sperren, falls es je staut.
 WRITE = threading.RLock()
-SLOW = {"create_order", "test_mail", "test_ntfy", "import_bambuddy"}
+SLOW = {"create_order", "test_mail", "test_ntfy", "import_bambuddy", "import_spoolman"}
 
 
 @app.teardown_request
@@ -911,6 +921,8 @@ def sign_in(uid):
     session.clear()
     session.permanent = True
     session["uid"] = uid
+    with db() as con:
+        session["epoch"] = text_setting(con, "session_epoch")
 
 
 def safe_next():
@@ -2002,8 +2014,86 @@ def settings_page(tab, **extra):
                                ntfy_url=text_setting(con, "ntfy_url"), ntfy_mute=text_setting(con, "ntfy_mute"),
                                ntfy_token=secret_state(con, "NTFY_TOKEN")[1],
                                bambuddy_url=text_setting(con, "bambuddy_url"),
+                               spoolman_url=text_setting(con, "spoolman_url"),
+                               empty_colors={f"c:{r[0]}" for r in con.execute("SELECT id FROM colors WHERE empty")},
                                bambuddy_key=secret_state(con, "BAMBUDDY_KEY")[1],
                                template=i18n.PRIVACY_TEMPLATES.get(g.lang, DATENSCHUTZ_TEMPLATE), **extra)
+
+
+# --- Systemsicherung herunterladen und wiederherstellen ----------------------
+# Datenbank und Bilder. Die 3D-Dateien bleiben außen vor (können sehr groß sein, siehe compose.models.yaml).
+
+MAX_RESTORE_UNPACKED = 2 * 1024**3
+RESTORE_NAME = re.compile(r"^(images|models)/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+
+
+def confirm_admin_password():
+    """Die Sicherung enthält alle Konten: Eine offene Sitzung allein genügt nicht."""
+    ip = request.remote_addr
+    if too_many_fails(ip):
+        abort(429)
+    if not hmac.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
+        fail(ip)
+        abort(403, _("Das Passwort stimmt nicht."))
+
+
+@app.post("/settings/backup/download")
+def download_backup():
+    confirm_admin_password()
+    f = tempfile.TemporaryFile(dir=os.path.dirname(DB))   # verschwindet beim Schließen von selbst
+    backup.write_archive(f, os.path.dirname(DB), ("images",))
+    f.seek(0)
+    return send_file(f, mimetype="application/gzip", as_attachment=True,
+                     download_name=f"pleaseprintit-system-{date.today():%Y-%m-%d}.tar.gz")
+
+
+def unpack_backup(upload, target):
+    """Nur app.db, images/<name> und models/<name> als normale Dateien; alles andere → ValueError."""
+    total, names = 0, []
+    with tarfile.open(fileobj=upload, mode="r:gz") as tar:
+        for m in tar:
+            if m.isdir() and m.name in ("images", "models"):
+                continue
+            total += m.size
+            if not m.isfile() or m.name in names or total > MAX_RESTORE_UNPACKED or not (m.name == "app.db" or RESTORE_NAME.match(m.name)):
+                raise ValueError(f"unexpected entry {m.name[:80]}")
+            tar.extract(m, target, filter="data")
+            names.append(m.name)
+    if "app.db" not in names:
+        raise ValueError("app.db missing")
+    con = sqlite3.connect(os.path.join(target, "app.db"))
+    try:
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if not {"links", "users", "settings"} <= tables or con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("not a PleasePrintit database")
+    finally:
+        con.close()
+    return [n for n in names if n != "app.db"]
+
+
+@app.post("/settings/backup/restore")
+def restore_backup():
+    confirm_admin_password()
+    upload = request.files.get("backup")
+    if not upload:
+        abort(400)
+    data = os.path.dirname(DB)
+    with tempfile.TemporaryDirectory(dir=data) as tmp:
+        try:
+            files = unpack_backup(upload.stream, tmp)
+        except (tarfile.TarError, sqlite3.DatabaseError, ValueError, EOFError, OSError, zlib.error) as e:
+            app.logger.warning("Wiederherstellung abgelehnt: %s", e)
+            abort(400, _("Das ist keine gültige PleasePrintit-Sicherung. Es wurde nichts geändert."))
+        with open(os.path.join(data, f"vor-wiederherstellung-{datetime.now():%Y-%m-%d_%H%M%S}.tar.gz"), "wb") as f:
+            backup.write_archive(f, data, ("images",))
+        for name in files:
+            folder, base = name.split("/")
+            target = IMAGES if folder == "images" else MODELS   # MODELS kann ein eigener Mount sein
+            shutil.move(os.path.join(tmp, folder, base), os.path.join(target, base))
+        backup.copy_db(os.path.join(tmp, "app.db"), DB)
+    with db() as con:   # db() ergänzt dabei fehlende Spalten einer älteren Sicherung
+        put_setting(con, "session_epoch", secrets.token_hex(8))
+    return settings_page("werkstatt", restored=True)
 
 
 # --- Impressum und Datenschutz (öffentlich; die Werkstatt pflegt beides in den Einstellungen) ---
@@ -2278,6 +2368,113 @@ def delete_printer(pid):
         if row and row[0] and os.path.exists(os.path.join(IMAGES, row[0])):   # erst, wenn das Löschen feststeht
             os.remove(os.path.join(IMAGES, row[0]))
     return redirect(url_for("settings", tab="drucker"))
+
+
+# --- Spoolman (optional): Sorten, Farben, Bestand und Preise übernehmen ------
+# PleasePrintit bleibt die Grundlage: Was Spoolman nicht liefert, bleibt, wie es ist.
+
+@app.post("/settings/spoolman")
+def save_spoolman():
+    url = request.form.get("spoolman_url", "").strip().rstrip("/")[:300]
+    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+        abort(400, _("Bitte einen Link mit http:// oder https:// eingeben."))
+    with db() as con:
+        put_setting(con, "spoolman_url", url)
+        if not url:   # ohne Spoolman bleibt nichts ausgeblendet
+            con.execute("UPDATE colors SET empty = 0")
+    return redirect(url_for("settings", tab="verbindungen") + "#spoolman")
+
+
+def spoolman_get(url, path):
+    """Wie bei Bambuddy: Die Adresse setzt nur die Werkstatt, Spoolman steht meist im Heimnetz."""
+    req = urllib.request.Request(url + "/api/v1/" + path, headers={"User-Agent": "PleasePrintit"})
+    with ntfy._open(req, timeout=10) as r:
+        return json.loads(r.read(5_000_000))
+
+
+def fetch_spoolman(url):
+    """→ (alle Spulen samt archivierten, Währungskürzel oder "")."""
+    spools = spoolman_get(url, "spool?allow_archived=true")
+    if not isinstance(spools, list):
+        raise ValueError("unexpected answer")
+    try:
+        currency = str(json.loads(spoolman_get(url, "setting/currency")["value"])).upper()
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        currency = ""   # ohne bekannte Währung werden keine Preise übernommen
+    return spools, currency
+
+
+def number(v):
+    return v if type(v) in (int, float) and 0 <= v < 10**9 else None
+
+
+def add_spoolman(con, spools, with_prices):
+    """→ (neue Farben, geänderte Preise, leere Farben, übersprungene Spulen als Text)."""
+    colors, prices, skipped = {}, {}, set()
+    for sp in spools:
+        f = sp.get("filament") if isinstance(sp, dict) else None
+        if not isinstance(f, dict):
+            continue
+        kind_ = spool_type(f.get("material"), None)
+        rgb = "#" + str(f.get("color_hex") or "")[:6].lower()
+        rgb = rgb if HEX_RE.match(rgb) else None
+        name = str(f.get("name") or "").strip()[:40] or rgb
+        left, used_up = number(sp.get("remaining_weight")), sp.get("archived") is True
+        used_up = used_up or left == 0
+        if not kind_ or not name or name.casefold() == RANDOM.casefold():
+            if not used_up:
+                skipped.add(" ".join(str(f[k]) for k in ("material", "name") if f.get(k))[:80] or "?")
+            continue
+        old = colors.get((kind_, name.casefold()), (name, None, True))
+        colors[kind_, name.casefold()] = (old[0], old[1] or rgb, old[2] and used_up)
+        price = number(sp.get("price"))
+        price = number(f.get("price")) if price is None else price
+        weight = number(sp.get("initial_weight")) or number(f.get("weight"))
+        if price and weight and not used_up and 0 < (per_kg := round(price / weight * 1000, 2)) <= 1000:
+            prices[kind_] = max(per_kg, prices.get(kind_, 0))
+    have = {(r["filament"], r["name"].casefold()) for r in con.execute(
+        "SELECT f.name AS filament, c.name FROM colors c JOIN filaments f ON f.id = c.filament_id")}
+    added = 0
+    for (kind_, key), (name, rgb, empty) in colors.items():
+        if (kind_, key) in have or empty or not rgb:
+            if (kind_, key) not in have and not empty:
+                skipped.add(f"{kind_} {name}"[:80])
+            continue
+        con.execute("INSERT OR IGNORE INTO filaments (name, density) VALUES (?, ?)", (kind_, FILAMENT_TYPES[kind_]))
+        fid = con.execute("SELECT id FROM filaments WHERE name = ?", (kind_,)).fetchone()[0]
+        con.execute("INSERT INTO colors (filament_id, name, hex) VALUES (?, ?, ?)", (fid, name, rgb))
+        added += 1
+    empties = 0
+    for r in con.execute("SELECT c.id, c.name, f.name AS filament FROM colors c "
+                         "JOIN filaments f ON f.id = c.filament_id").fetchall():
+        match = colors.get((r["filament"], r["name"].casefold()))
+        empty = bool(match and match[2])   # nicht in Spoolman → sichtbar
+        con.execute("UPDATE colors SET empty = ? WHERE id = ?", (empty, r["id"]))
+        empties += empty
+    updated = 0
+    for kind_, price in prices.items() if with_prices else ():
+        # Spoolman gewinnt nur, wenn es teurer ist oder hier noch kein Preis steht
+        updated += con.execute("UPDATE filaments SET price_kg = ? WHERE name = ? AND (price_kg IS NULL OR price_kg < ?)",
+                               (price, kind_, price)).rowcount
+    return added, updated, empties, sorted(skipped)
+
+
+@app.post("/settings/spoolman/import")
+def import_spoolman():
+    with db() as con:
+        url = text_setting(con, "spoolman_url")
+    if not url:
+        abort(400)
+    try:
+        spools, currency = fetch_spoolman(url)
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        app.logger.warning("Spoolman-Abruf fehlgeschlagen: %s", e)
+        return settings_page("filamente", sm_err=str(e)), 502
+    same = currency == cur_code()
+    with WRITE, db() as con:
+        added, updated, empties, skipped = add_spoolman(con, spools, same)
+    return settings_page("filamente", sm_added=added, sm_updated=updated, sm_empty=empties,
+                         sm_skipped=skipped, sm_currency=None if same else currency or "?")
 
 
 @app.post("/settings/filaments")

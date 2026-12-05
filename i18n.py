@@ -76,6 +76,44 @@ T = {
         ("Drag a request onto a printer to assign it.", "Glisse une demande sur une imprimante pour l'attribuer."),
     "Bild (optional)": ("Picture (optional)", "Image (facultative)"),
     "Bild entfernen": ("Remove picture", "Supprimer l'image"),
+    # --- Systemsicherung ---
+    "Sicherung des Systems":
+        ("System backup", "Sauvegarde du système"),
+    "Konten, Aufträge, Einstellungen, Guthaben und Bilder. 3D-Dateien sind nicht enthalten. Die Datei enthält E-Mail-Adressen und Passwort-Hashes, bewahre sie sicher auf.":
+        ("Accounts, requests, settings, credit and images. 3D files are not included. The file contains email addresses and password hashes, keep it safe.", "Comptes, demandes, réglages, crédit et images. Les fichiers 3D ne sont pas inclus. Le fichier contient des adresses e-mail et des empreintes de mots de passe, conserve-le en lieu sûr."),
+    "Wiederhergestellt. Gespeicherte Zugänge (API-Schlüssel) musst du neu eingeben, falls sich der SECRET_KEY geändert hat.":
+        ("Restored. If SECRET_KEY has changed, enter stored credentials (API keys) again.", "Restauration terminée. Si le SECRET_KEY a changé, saisis à nouveau les accès enregistrés (clés API)."),
+    "Admin-Passwort":
+        ("Admin password", "Mot de passe admin"),
+    "Sicherung herunterladen":
+        ("Download backup", "Télécharger la sauvegarde"),
+    "Wiederherstellen":
+        ("Restore", "Restaurer"),
+    "Ersetzt alle Konten, Aufträge und Einstellungen durch den Stand der Sicherung. Der bisherige Stand wird vorher als vor-wiederherstellung-….tar.gz im Datenordner abgelegt.":
+        ("Replaces all accounts, requests and settings with the state of the backup. The current state is saved first as vor-wiederherstellung-….tar.gz in the data folder.", "Remplace tous les comptes, demandes et réglages par l’état de la sauvegarde. L’état actuel est d’abord enregistré sous vor-wiederherstellung-….tar.gz dans le dossier de données."),
+    "Sicherungsdatei (.tar.gz, bis 100 MB)":
+        ("Backup file (.tar.gz, up to 100 MB)", "Fichier de sauvegarde (.tar.gz, 100 Mo maximum)"),
+    "Das Passwort stimmt nicht.":
+        ("Wrong password.", "Mot de passe incorrect."),
+    "Das ist keine gültige PleasePrintit-Sicherung. Es wurde nichts geändert.":
+        ("This is not a valid PleasePrintit backup. Nothing was changed.", "Ce n’est pas une sauvegarde PleasePrintit valide. Rien n’a été modifié."),
+    # --- Spoolman ---
+    "Spoolman (optional)":
+        ("Spoolman (optional)", "Spoolman (facultatif)"),
+    "Sorten, Farben, Bestand und Preise aus deinem Spoolman übernehmen. Der Knopf dafür steht unter „Filamente“.":
+        ("Import materials, colours, stock and prices from your Spoolman. The button is under “Filaments”.", "Importe les matériaux, les couleurs, le stock et les prix depuis ton Spoolman. Le bouton se trouve sous « Filaments »."),
+    "Adresse von Spoolman":
+        ("Spoolman address", "Adresse de Spoolman"),
+    "Abruf von Spoolman fehlgeschlagen:":
+        ("Could not read from Spoolman:", "Impossible de lire Spoolman :"),
+    "Aus Spoolman: {n} neue Farben, {p} Preise geändert, {e} Farben leer.":
+        ("From Spoolman: {n} new colours, {p} prices changed, {e} colours empty.", "Depuis Spoolman : {n} nouvelles couleurs, {p} prix modifiés, {e} couleurs vides."),
+    "Keine Preise übernommen: Spoolman rechnet in {c}.":
+        ("No prices imported: Spoolman uses {c}.", "Aucun prix importé : Spoolman utilise {c}."),
+    "Aus Spoolman übernehmen":
+        ("Import from Spoolman", "Importer depuis Spoolman"),
+    "leer, für Freunde ausgeblendet":
+        ("empty, hidden from friends", "vide, masquée pour les amis"),
     # --- Bambuddy ---
     "Bambuddy (optional)": ("Bambuddy (optional)", "Bambuddy (facultatif)"),
     "Filamente und Farben aus deinem Bambuddy übernehmen. Der API-Schlüssel braucht nur das Recht „Read Status“, er wird verschlüsselt gespeichert und nie wieder angezeigt. Der Knopf zum Übernehmen steht unter „Filamente“.":

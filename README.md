@@ -19,6 +19,11 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 - Friends only see their **position**, never printer names
 - **Sign-in with OpenID Connect** (e.g. Authentik) in addition to invite and password
 
+## Spoolman, backup and storage
+- **Spoolman** (experimental): enter its address under Settings → Connections, then “Import from Spoolman” under Filaments. Stock only changes when you click; a login in front of Spoolman is not supported.
+- **System backup** under Settings → Workshop: database and images, without 3D files, up to 100 MB. Friends sign in again after a restore.
+- **3D files on their own drive:** stop the app, move `data/models`, `chown` the folder to uid 1000, set `MODELS_PATH` and `COMPOSE_FILE=compose.yaml:compose.models.yaml` in `.env`.
+
 Everything else works like the base app: see its [README](https://github.com/neodk2004/pleaseprintit/blob/main/README.en.md) and [manual](https://github.com/neodk2004/pleaseprintit/blob/main/docs/MANUAL.md). Where those mention image or repository names, use the ones below.
 
 ## Getting started

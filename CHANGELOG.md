@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-beta.3] – 2026-12-05
+
+### Added
+- System backup in the web interface (Settings → Workshop): download database and images, restore by upload after a reinstall (admin password required, up to 100 MB). 3D files are not included.
+- Optional own mount for 3D files (`compose.models.yaml`, `MODELS_PATH`).
+- Spoolman import (experimental): materials, colours, stock and prices. Friends no longer see used-up colours; a price is only replaced if Spoolman is higher or none was set.
+- Saudi riyal (SAR) as a currency, contributed by bucketphobia.
+
+### Fixed
+- The default design is labelled turquoise instead of orange.
+
 ## [0.1.0-beta.2] – 2026-12-04
 
 ### Added
