@@ -98,7 +98,7 @@
   <form method="post" action="{{ url_for('save_look') }}">
     <label>{{ _('Name der Werkstatt') }} <input name="shop_name" maxlength="40" value="{{ shop_name }}" placeholder="PleasePrintit"></label>
     <div class="picker" role="radiogroup" aria-label="{{ _('Design') }}" style="margin:var(--s3) 0">
-      {% for d, label in [('werkstatt', _('Werkstatt: Orange, Datenblatt')), ('wald', _('Wald: Grün, weich und rund')), ('blueprint', _('Blueprint: Blau, kantig, Seitenleiste')),
+      {% for d, label in [('werkstatt', _('Werkstatt: Türkis, Datenblatt')), ('wald', _('Wald: Grün, weich und rund')), ('blueprint', _('Blueprint: Blau, kantig, Seitenleiste')),
         ('glas', _('Glas: Milchglas, Blau, Segment-Reiter')), ('aurora', _('Aurora: Violett, getönte Flächen, Navigationsleiste')),
         ('panel', _('Panel: Seitenmenü, Akzent-Balken, Blau')), ('terminal', _('Terminal: Monospace, Grün, eckig')),
         ('zeitung', _('Zeitung: Serifen, Linien, Rot')), ('pop', _('Pop: dicke Rahmen, harte Schatten, Pink'))] %}

@@ -498,7 +498,7 @@ T = {
     "Eigener Name in der Kopfzeile und ein Design für die ganze Seite. Hell und Dunkel gibt es bei jedem Design.": ("Your own name in the header and a design for the whole site. Every design comes in light and dark.", "Votre propre nom dans l’en-tête et un design pour tout le site. Chaque design existe en clair et en sombre."),
     "Name der Werkstatt": ("Workshop name", "Nom de l’atelier"),
     "Design": ("Design", "Design"),
-    "Werkstatt: Orange, Datenblatt": ("Workshop: orange, datasheet", "Atelier : orange, fiche technique"),
+    "Werkstatt: Türkis, Datenblatt": ("Workshop: turquoise, datasheet", "Atelier : turquoise, fiche technique"),
     "Wald: Grün, weich und rund": ("Forest: green, soft and round", "Forêt : vert, doux et arrondi"),
     "Blueprint: Blau, kantig, Seitenleiste": ("Blueprint: blue, sharp, sidebar", "Blueprint : bleu, anguleux, barre latérale"),
     "Glas: Milchglas, Blau, Segment-Reiter": ("Glass: frosted glass, blue, segmented tabs", "Verre : verre dépoli, bleu, onglets segmentés"),
