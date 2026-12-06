@@ -287,7 +287,17 @@
   {% if sm_added is defined %}<p class="hint" role="status">{{ _('Aus Spoolman: {n} neue Farben, {p} Preise geändert, {e} Farben leer.', n=sm_added, p=sm_updated, e=sm_empty) }}
     {% if sm_currency %}{{ _('Keine Preise übernommen: Spoolman rechnet in {c}.', c=sm_currency) }}{% endif %}
     {% if sm_skipped %}{{ _('Übersprungen (unbekannte Sorte oder keine Farbe):') }} {{ sm_skipped|join(', ') }}{% endif %}</p>{% endif %}
-  {% if spoolman_url %}<form method="post" action="{{ url_for('import_spoolman') }}"><button class="btn">{{ icon('plus') }}{{ _('Aus Spoolman übernehmen') }}</button></form>{% endif %}
+  {% if spoolman_url %}<form method="post" action="{{ url_for('import_spoolman') }}"><button class="btn">{{ icon('plus') }}{{ _('Aus Spoolman übernehmen') }}</button></form>
+  <div id="spoolman-sync">
+    {% if sm_synced %}
+    <form class="row" method="post" action="{{ url_for('save_spoolman_sync') }}">
+      <label>{{ _('Aus Spoolman übernehmen alle') }} <span class="unit"><input type="number" name="minutes"
+        min="0" max="10080" step="1" required value="{{ sm_minutes }}" inputmode="numeric"> {{ _('Minuten (0 = aus)') }}</span></label>
+      <button class="btn">{{ _('Speichern') }}</button>
+    </form>
+    {% if sm_sync_state == 'failed' and not sm_err %}<p class="err" role="alert">{{ _('Letzter Spoolman-Abgleich fehlgeschlagen.') }}</p>{% endif %}
+    {% else %}<p class="hint">{{ _('Nach dem ersten Import kannst du einen automatischen Abgleich einstellen.') }}</p>{% endif %}
+  </div>{% endif %}
 
   {% for f, colors in options %}
   <div class="filament">

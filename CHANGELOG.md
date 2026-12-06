@@ -1,10 +1,11 @@
 # Changelog
 
-## [0.1.0-beta.4] – 2026-12-06
+## [0.1.0-beta.5] – 2026-12-06
 
-Based on PleasePrintit 1.12.0.
+Based on PleasePrintit 1.12.1. Includes everything of 0.1.0-beta.4 from earlier the same day.
 
 ### Added
+- Spoolman: optional schedule for the import (Settings → Filaments). It only applies after one manual import; a new address starts over.
 - Several 3D files per request (up to 20). Each file has to fit at least one active printer; assigning a request to a printer, the suggestion and automatic assignment check every file against that printer's build volume.
 - Bambuddy sync with prices and stock, optionally on a schedule; used-up colours disappear, low stock is flagged (contributed by bucketphobia).
 - A hint on how to put the app on the home screen of phones and tablets.

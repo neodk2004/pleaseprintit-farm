@@ -1479,9 +1479,47 @@ def spool(name, left, price=None, material="ASA", archived=False):
 
 stock = [spool("Spool-Lila", 500, 30), spool("Spool-Lila", 0, 99), spool("Spool-Grau", 800, 20), spool("Spool-Weg", 0),
          spool("Holzig", 100, material="Holz")]
-A.fetch_spoolman = lambda url: (stock, "EUR")
+calls = []
+A.fetch_spoolman = lambda url: (calls.append(1) or (stock, "EUR"))
+due = lambda: sqlite3.connect(A.DB, isolation_level=None).execute("UPDATE settings SET value = 0 WHERE key = 'spoolman_last_attempt'")  # noqa: E731
+assert "Nach dem ersten Import" in admin.get("/settings?tab=filamente").data.decode()
+assert admin.post("/settings/spoolman/sync-settings", data={"minutes": "5"}).status_code == 302
+assert A.sync_spoolman(scheduled=True) is None and not calls, "Zeitplan erst nach dem ersten Import von Hand"
 page = admin.post("/settings/spoolman/import").data.decode()
 assert "2 neue Farben, 1 Preise" in page and "Holz Holzig" in page, page[page.find("Aus Spoolman"):][:300]
+# Zeitplan: nach dem ersten Import, nur wenn fällig, 0 = aus, Fehler werden gemerkt, neue Adresse beginnt von vorn
+assert 'id="spoolman-sync"' in page and 'name="minutes"' in page and "Nach dem ersten Import" not in page and len(calls) == 1
+assert A.sync_spoolman(scheduled=True) is None and len(calls) == 1, "noch nicht fällig"
+due()
+assert A.sync_spoolman(scheduled=True) is not None and len(calls) == 2, "fällig"
+assert admin.post("/settings/spoolman/sync-settings", data={"minutes": "0"}).status_code == 302
+due()
+assert A.sync_spoolman(scheduled=True) is None and len(calls) == 2, "0 = aus"
+assert admin.post("/settings/spoolman/sync-settings", data={"minutes": "99999"}).status_code == 400
+assert ben.post("/settings/spoolman/sync-settings", data={"minutes": "5"}).status_code == 403
+admin.post("/settings/spoolman/sync-settings", data={"minutes": "5"})
+A.fetch_spoolman = lambda url: (_ for _ in ()).throw(OSError("weg"))
+due()
+try:
+    A.sync_spoolman(scheduled=True)
+    raise AssertionError("Fehler erwartet")
+except OSError:
+    pass
+assert "Letzter Spoolman-Abgleich fehlgeschlagen" in admin.get("/settings?tab=filamente").data.decode()
+A.fetch_spoolman = lambda url: (calls.append(1) or (stock, "EUR"))
+with (patch.object(A, "sync_spoolman", side_effect=[RuntimeError("unerwartet"), None]) as sync,
+      patch.object(A.time, "sleep", side_effect=[None, KeyboardInterrupt]),
+      patch.object(A.app.logger, "exception") as log):
+    try:
+        A.run_spoolman_sync()
+    except KeyboardInterrupt:
+        pass
+    assert sync.call_count == 2 and log.call_count == 1, "Thread überlebt einen unerwarteten Fehler"
+assert admin.post("/settings/spoolman", data={"spoolman_url": "http://andere.lan:7912"}).status_code == 302
+assert "Nach dem ersten Import" in admin.get("/settings?tab=filamente").data.decode()
+due()
+assert A.sync_spoolman(scheduled=True) is None, "neue Adresse: erst wieder von Hand importieren"
+assert admin.post("/settings/spoolman", data={"spoolman_url": "http://spool.lan:7912/"}).status_code == 302
 aid = sql("SELECT id FROM filaments WHERE name = 'ASA'")[0][0]
 assert sql("SELECT price_kg FROM filaments WHERE id = ?", aid)[0][0] == 30
 sqlite3.connect(A.DB, isolation_level=None).execute("UPDATE filaments SET price_kg = 40 WHERE id = ?", (aid,))

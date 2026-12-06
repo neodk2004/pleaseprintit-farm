@@ -729,7 +729,7 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ADMIN_ONLY = {"printer_image", "save_previews", "save_currency", "save_look", "set_status", "attach_model", "price_parts", "delete_part", "users", "create_invite", "toggle_user", "settings", "save_bed",
               "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
               "save_legal", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
-              "save_bambuddy", "save_bambuddy_sync", "import_bambuddy", "save_spoolman", "import_spoolman", "download_backup", "restore_backup", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
+              "save_bambuddy", "save_bambuddy_sync", "import_bambuddy", "save_spoolman", "save_spoolman_sync", "import_spoolman", "download_backup", "restore_backup", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
               "add_printer", "save_printer", "delete_printer", "assign_printer",
               "save_assign", "save_printer_colors"}
 # Ablehnungsgründe: kurz für die Werkstatt (wird gespeichert) → ausformuliert für den Freund (Seite + Mail)
@@ -2231,6 +2231,9 @@ def settings_page(tab, **extra):
                                bb_minutes=int(setting(con, "bambuddy_sync_minutes")),
                                bb_price_rule=text_setting(con, "bambuddy_price_rule") or "highest",
                                bb_sync_state=text_setting(con, "bambuddy_sync_state"),
+                               sm_minutes=int(setting(con, "spoolman_sync_minutes")),
+                               sm_synced=bool(text_setting(con, "spoolman_synced")),
+                               sm_sync_state=text_setting(con, "spoolman_sync_state"),
                                template=i18n.PRIVACY_TEMPLATES.get(g.lang, DATENSCHUTZ_TEMPLATE), **extra)
 
 
@@ -2797,10 +2800,23 @@ def save_spoolman():
     if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
         abort(400, _("Bitte einen Link mit http:// oder https:// eingeben."))
     with db() as con:
+        if url != text_setting(con, "spoolman_url"):   # neue Adresse: erst wieder von Hand importieren, dann gilt der Zeitplan
+            put_setting(con, "spoolman_synced", "")
+            put_setting(con, "spoolman_sync_state", "")
         put_setting(con, "spoolman_url", url)
         if not url:   # ohne Spoolman bleibt nichts ausgeblendet
             con.execute("UPDATE colors SET empty = 0, spoolman_has_stock = 0")
     return redirect(url_for("settings", tab="verbindungen") + "#spoolman")
+
+
+@app.post("/settings/spoolman/sync-settings")
+def save_spoolman_sync():
+    minutes = request.form.get("minutes", "")
+    if not re.fullmatch(r"[0-9]{1,5}", minutes) or int(minutes) > 10080:
+        abort(400)
+    with db() as con:
+        put_setting(con, "spoolman_sync_minutes", int(minutes))
+    return redirect(url_for("settings", tab="filamente") + "#spoolman-sync")
 
 
 def spoolman_get(url, path):
@@ -2884,23 +2900,63 @@ def add_spoolman(con, spools, with_prices):
     return added, updated, empties, sorted(skipped)
 
 
+SPOOLMAN_SYNC = threading.Lock()
+
+
+def sync_spoolman(scheduled=False):
+    """Spoolman abgleichen. Der Zeitplan greift erst, nachdem einmal von Hand importiert wurde (spoolman_synced).
+    → (neue Farben, Preise, leere Farben, übersprungen, gleiche Währung, Währung) oder None (läuft schon / nicht dran)."""
+    if not SPOOLMAN_SYNC.acquire(blocking=False):
+        return None
+    try:
+        with WRITE, db() as con:
+            url, epoch = text_setting(con, "spoolman_url"), text_setting(con, "session_epoch")
+            minutes, attempted = setting(con, "spoolman_sync_minutes"), time.time()
+            if not url or (scheduled and (not text_setting(con, "spoolman_synced") or not minutes
+                                          or attempted < setting(con, "spoolman_last_attempt") + minutes * 60)):
+                return None
+            put_setting(con, "spoolman_last_attempt", attempted)
+        try:
+            spools, currency = fetch_spoolman(url)
+            with WRITE, db() as con:
+                if url != text_setting(con, "spoolman_url") or epoch != text_setting(con, "session_epoch"):
+                    return None   # während des Abrufs geändert
+                same = currency == workshop_currency(con)
+                result = add_spoolman(con, spools, same)
+                put_setting(con, "spoolman_synced", "1")
+                put_setting(con, "spoolman_sync_state", "ok")
+                return (*result, same, currency)
+        except (OSError, ValueError, http.client.HTTPException):
+            with WRITE, db() as con:
+                if url == text_setting(con, "spoolman_url"):
+                    put_setting(con, "spoolman_sync_state", "failed")
+            raise
+    finally:
+        SPOOLMAN_SYNC.release()
+
+
+def run_spoolman_sync():
+    while True:
+        try:
+            sync_spoolman(scheduled=True)
+        except Exception:
+            app.logger.exception("Automatischer Spoolman-Abruf fehlgeschlagen")
+        time.sleep(5)
+
+
 @app.post("/settings/spoolman/import")
 def import_spoolman():
     with db() as con:
-        url = text_setting(con, "spoolman_url")
-        epoch = text_setting(con, "session_epoch")
-    if not url:
-        abort(400)
+        if not text_setting(con, "spoolman_url"):
+            abort(400)
     try:
-        spools, currency = fetch_spoolman(url)
+        result = sync_spoolman()
     except (OSError, ValueError, http.client.HTTPException) as e:
         app.logger.warning("Spoolman-Abruf fehlgeschlagen: %s", e)
         return settings_page("filamente", sm_err=str(e)), 502
-    with WRITE, db() as con:
-        if url != text_setting(con, "spoolman_url") or epoch != text_setting(con, "session_epoch"):
-            abort(409, _("Die Einstellungen wurden während des Abrufs geändert."))
-        same = currency == workshop_currency(con)
-        added, updated, empties, skipped = add_spoolman(con, spools, same)
+    if result is None:
+        abort(409, _("Die Einstellungen wurden während des Abrufs geändert."))
+    added, updated, empties, skipped, same, currency = result
     return settings_page("filamente", sm_added=added, sm_updated=updated, sm_empty=empties,
                          sm_skipped=skipped, sm_currency=None if same else currency or "?")
 

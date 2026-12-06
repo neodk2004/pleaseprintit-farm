@@ -128,6 +128,10 @@ T = {
     "API-Schlüssel": ("API key", "Clé API"),
     "Jetzt synchronisieren": ("Sync now", "Synchroniser maintenant"),
     "Synchronisieren alle": ("Sync every", "Synchroniser toutes les"),
+    "Aus Spoolman übernehmen alle": ("Import from Spoolman every", "Importer depuis Spoolman toutes les"),
+    "Letzter Spoolman-Abgleich fehlgeschlagen.": ("Last Spoolman import failed.", "Dernier import depuis Spoolman échoué."),
+    "Nach dem ersten Import kannst du einen automatischen Abgleich einstellen.":
+        ("After the first import you can set up an automatic import.", "Après le premier import, tu peux régler un import automatique."),
     "Minuten (0 = aus)": ("minutes (0 = off)", "minutes (0 = désactivé)"),
     "Preis pro Sorte": ("Price per material", "Prix par matériau"),
     "Höchster Spulenpreis pro kg": ("Highest spool price per kg", "Prix par kg le plus élevé"),
