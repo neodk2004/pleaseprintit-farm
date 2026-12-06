@@ -67,3 +67,29 @@ export const fitsAny = (dims, beds) => beds.length === 0 || beds.some((b) => fit
 export const unlimited = (beds) => beds.every((b) => !b.some((v) => v > 0));
 const vol = (b) => (b.every((v) => v > 0) ? b[0] * b[1] * b[2] : Infinity);
 export const largestBed = (beds) => (beds.length ? beds.reduce((m, b) => (vol(b) > vol(m) ? b : m)) : [0, 0, 0]);
+
+const MAX = 100 * 1024 * 1024;   // gilt je Upload für alle Dateien zusammen
+
+/** Alle gewählten Dateien ausmessen → { dims: [[x,y,z]|null], text, bad: passt etwas nicht oder ist unlesbar }. */
+export async function checkFiles(files, beds) {   // Farm: ein Modell muss auf mindestens einen Drucker passen
+  const bed = largestBed(beds);
+  const list = [...files];
+  if (list.reduce((s, f) => s + f.size, 0) > MAX) return { dims: [], text: t('✗ Die Dateien sind zusammen größer als 100 MB.'), bad: true, tooBig: true };
+  const dims = [], lines = [];
+  let bad = false;
+  for (const file of list) {
+    const name = list.length > 1 ? file.name + ': ' : '';
+    try {
+      const d = measure(await parseModel(await file.arrayBuffer(), kindOf(file.name)));
+      dims.push(d);
+      if (unlimited(beds)) lines.push(name + t('Maße: {d} mm', { d: fmt(d) }));
+      else if (fitsAny(d, beds)) lines.push(name + t('✓ Maße: {d} mm – passt aufs Druckbett', { d: fmt(d) }));
+      else { bad = true; lines.push(name + t('✗ Maße: {d} mm – zu groß für den Druckbereich ({bed} mm)', { d: fmt(d), bed: fmt(bed) })); }
+    } catch (err) {
+      console.error(err);
+      dims.push(null);
+      lines.push(name + t('Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?'));
+    }
+  }
+  return { dims, text: lines.join('\n'), bad };
+}

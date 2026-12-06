@@ -74,6 +74,11 @@ T = {
          "Sans l'association, il te faut ton mot de passe. Si tu n'en as pas, utilise « Mot de passe oublié » ou demande à l'atelier."),
     "Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.":
         ("Drag a request onto a printer to assign it.", "Glisse une demande sur une imprimante pour l'attribuer."),
+    "hier ablegen": ("drop here", "déposer ici"),
+    "passt nicht": ("doesn't fit", "ne passe pas"),
+    "wird zugewiesen …": ("assigning …", "attribution …"),
+    "zugewiesen": ("assigned", "attribuée"),
+    "Zuweisen fehlgeschlagen": ("Assignment failed", "Échec de l'attribution"),
     "Bild (optional)": ("Picture (optional)", "Image (facultative)"),
     "Bild entfernen": ("Remove picture", "Supprimer l'image"),
     # --- Systemsicherung ---
@@ -116,12 +121,31 @@ T = {
         ("empty, hidden from friends", "vide, masquée pour les amis"),
     # --- Bambuddy ---
     "Bambuddy (optional)": ("Bambuddy (optional)", "Bambuddy (facultatif)"),
-    "Filamente und Farben aus deinem Bambuddy übernehmen. Der API-Schlüssel braucht nur das Recht „Read Status“, er wird verschlüsselt gespeichert und nie wieder angezeigt. Der Knopf zum Übernehmen steht unter „Filamente“.":
-        ("Import filaments and colours from your Bambuddy. The API key only needs the “Read Status” permission, it is stored encrypted and never shown again. The import button is under “Filaments”.",
-         "Importe les filaments et les couleurs depuis ton Bambuddy. La clé API n'a besoin que du droit « Read Status », elle est enregistrée chiffrée et n'est plus jamais affichée. Le bouton d'import se trouve sous « Filaments »."),
+    "Filamente, Farben und Preise aus Bambuddy übernehmen. Der API-Schlüssel braucht nur das Recht „Read Status“. Er wird verschlüsselt gespeichert. Die Synchronisierung stellst du unter „Filamente“ ein.":
+        ("Import filaments, colours and prices from Bambuddy. The API key only needs “Read Status” permission and is stored encrypted. Configure sync under “Filaments”.",
+         "Importe les filaments, les couleurs et les prix depuis Bambuddy. La clé API, enregistrée chiffrée, nécessite seulement le droit « Read Status ». Configure la synchronisation sous « Filaments »."),
     "Adresse von Bambuddy": ("Bambuddy address", "Adresse de Bambuddy"),
     "API-Schlüssel": ("API key", "Clé API"),
-    "Aus Bambuddy übernehmen": ("Import from Bambuddy", "Importer depuis Bambuddy"),
+    "Jetzt synchronisieren": ("Sync now", "Synchroniser maintenant"),
+    "Synchronisieren alle": ("Sync every", "Synchroniser toutes les"),
+    "Minuten (0 = aus)": ("minutes (0 = off)", "minutes (0 = désactivé)"),
+    "Preis pro Sorte": ("Price per material", "Prix par matériau"),
+    "Höchster Spulenpreis pro kg": ("Highest spool price per kg", "Prix par kg le plus élevé"),
+    "Median der Spulenpreise pro kg": ("Median spool price per kg", "Prix médian par kg"),
+    "Manuelle Preise bleiben erhalten.": ("Manually entered prices are kept.", "Les prix saisis manuellement sont conservés."),
+    "Niedriger Bestand": ("Low stock", "Stock faible"),
+    "{n} nicht verfügbare Farben ausgeblendet.":
+        ("{n} unavailable colours hidden.", "{n} couleurs indisponibles masquées."),
+    "{n} Preise aktualisiert.": ("{n} prices updated.", "{n} prix mis à jour."),
+    "Letzte Bambuddy-Synchronisierung fehlgeschlagen.": ("Last Bambuddy sync failed.", "Échec de la dernière synchronisation Bambuddy."),
+    "Bambuddy-Einstellungen konnten nicht gelesen werden. Farben wurden synchronisiert. Preise wurden beibehalten.":
+        ("Could not read Bambuddy settings. Colours were synced and prices were kept.",
+         "Impossible de lire les paramètres Bambuddy. Les couleurs ont été synchronisées et les prix conservés."),
+    "Die Einstellungen wurden während des Abrufs geändert.":
+        ("The settings changed while the data was being fetched.", "Les paramètres ont changé pendant la récupération des données."),
+    "Synchronisierung läuft bereits oder die Verbindung wurde geändert.":
+        ("A sync is already running or the connection changed.",
+         "Une synchronisation est en cours ou la connexion a changé."),
     "Abruf von Bambuddy fehlgeschlagen:": ("Could not read from Bambuddy:", "Impossible de lire Bambuddy :"),
     "Aus Bambuddy übernommen: {n} neue Farben.": ("Imported from Bambuddy: {n} new colours.", "Importé depuis Bambuddy : {n} nouvelles couleurs."),
     "Übersprungen (unbekannte Sorte oder keine Farbe):": ("Skipped (unknown type or no colour):", "Ignoré (type inconnu ou sans couleur) :"),
@@ -158,6 +182,8 @@ T = {
     "Interne Notiz": ("Internal note", "Note interne"),
     # --- Warteschlange, Nochmal drucken, Foto ---
     "Platz {n} in der Warteschlange": ("Position {n} in the queue", "Position {n} dans la file d'attente"),
+    "Die gewählte Filamentfarbe ist nicht mehr verfügbar.":
+        ("The selected filament colour is no longer available.", "La couleur de filament sélectionnée n’est plus disponible."),
     "Nochmal drucken": ("Print again", "Imprimer à nouveau"),
     "Foto vom fertigen Druck": ("Photo of the finished print", "Photo de l'impression terminée"),
     "Foto ersetzen": ("Replace photo", "Remplacer la photo"),
@@ -282,7 +308,6 @@ T = {
         ("Some sites (e.g. MakerWorld) forbid automatic fetching. Then enter the title (below) and an image yourself.",
          "Certains sites (p. ex. MakerWorld) interdisent la récupération automatique. Indique alors toi-même le titre (en bas) et une image."),
     "STL, 3MF oder STEP hierher ziehen": ("Drop an STL, 3MF or STEP here", "Dépose un STL, 3MF ou STEP ici"),
-    "oder klicken zum Auswählen · bis 100 MB": ("or click to choose · up to 100 MB", "ou clique pour choisir · jusqu’à 100 Mo"),
     "Druckbereich der Werkstatt: max. {dims} mm": ("Workshop build volume: max. {dims} mm",
                                                    "Volume d’impression de l’atelier : max. {dims} mm"),
     "(0 = beliebig)": ("(0 = any)", "(0 = illimité)"),
@@ -346,7 +371,6 @@ T = {
     "Mit Freitext ablehnen": ("Decline with free text", "Refuser avec ce texte"),
     "Datei herunterladen": ("Download file", "Télécharger le fichier"),
     "Link öffnen": ("Open link", "Ouvrir le lien"),
-    "3D-Datei ersetzen": ("Replace 3D file", "Remplacer le fichier 3D"),
     "3D-Datei hinterlegen": ("Attach 3D file", "Joindre un fichier 3D"),
     "STL, 3MF oder STEP": ("STL, 3MF or STEP", "STL, 3MF ou STEP"),
     "(bis 100 MB)": ("(up to 100 MB)", "(jusqu’à 100 Mo)"),
@@ -545,7 +569,9 @@ T = {
     "Terminal: Monospace, Grün, eckig": ("Terminal: monospace, green, square", "Terminal : monospace, vert, angulaire"),
     "Zeitung: Serifen, Linien, Rot": ("Newspaper: serifs, rules, red", "Journal : empattements, filets, rouge"),
     "Pop: dicke Rahmen, harte Schatten, Pink": ("Pop: thick borders, hard shadows, pink", "Pop : bordures épaisses, ombres dures, rose"),
-    "Für Preise, Guthaben und Mails. Es wird nichts umgerechnet, nur das Kürzel ändert sich.": ("For prices, credit and emails. Nothing is converted, only the label changes.", "Pour les prix, le crédit et les e-mails. Rien n’est converti, seul le sigle change."),
+    "Für Preise, Guthaben und Mails. Gespeicherte Auftragsbeträge und manuelle Preise werden nicht umgerechnet. Bambuddy-Preise werden beim nächsten Abgleich neu übernommen.":
+        ("For prices, credit and emails. Saved order amounts and manual prices keep their numeric values. Bambuddy prices refresh on the next sync.",
+         "Pour les prix, le crédit et les e-mails. Les montants enregistrés et les prix manuels restent identiques. Les prix Bambuddy sont actualisés à la prochaine synchronisation."),
     "Bitte den Preis als Zahl eingeben, z. B. 12,50.": ("Please enter the price as a number, e.g. 12.50.", "Saisissez le prix sous forme de nombre, p. ex. 12,50."),
     "Auf diesen Preis lässt sich gerade nicht antworten. Lade die Seite neu, vielleicht hat sich schon etwas geändert.": ("This price can’t be answered right now. Reload the page, something may have changed.", "Impossible de répondre à ce prix pour le moment. Rechargez la page, quelque chose a peut-être changé."),
     "Bitte den Betrag als Zahl eingeben, z. B. 10 oder -5.": ("Please enter the amount as a number, e.g. 10 or -5.", "Saisissez le montant sous forme de nombre, p. ex. 10 ou -5."),
@@ -646,17 +672,45 @@ T = {
     "Die E-Mail-Adresse im Impressum sieht nicht richtig aus.": ("The email address in the legal notice doesn’t look right.",
                                                                  "L’adresse e-mail des mentions légales semble incorrecte."),
 
+    # --- Hinweis: App auf den Startbildschirm ---
+    "Als App auf den Startbildschirm": ("Add as an app to your home screen", "Ajouter l’app à l’écran d’accueil"),
+    "Tippe im Browser auf „Teilen“ (eventuell erst auf „…“) und dann auf „Zum Home-Bildschirm“.":
+        ("In your browser, tap “Share” (you may need to tap “…” first), then “Add to Home Screen”.",
+         "Dans ton navigateur, touche « Partager » (éventuellement d’abord « … »), puis « Sur l’écran d’accueil »."),
+    "In der App vom Home-Bildschirm meldest du dich einmal neu an.":
+        ("In the app on your home screen you need to sign in once again.",
+         "Dans l’app de l’écran d’accueil, connecte-toi une nouvelle fois."),
+    "Öffne das Menü deines Browsers (⋮) und tippe auf „App installieren“ oder „Zum Startbildschirm hinzufügen“.":
+        ("Open your browser menu (⋮) and tap “Install app” or “Add to Home screen”.",
+         "Ouvre le menu de ton navigateur (⋮) et touche « Installer l’application » ou « Ajouter à l’écran d’accueil »."),
+    "App installieren": ("Install app", "Installer l’application"),
+    "Nicht mehr anzeigen": ("Don’t show again", "Ne plus afficher"),
+
     # --- JavaScript (Upload-Prüfung, 3D-Ansicht, Impressum) ---
-    "✗ Die Datei ist größer als 100 MB.": ("✗ The file is larger than 100 MB.", "✗ Le fichier dépasse 100 Mo."),
+    "✗ Die Dateien sind zusammen größer als 100 MB.": ("✗ Together the files are larger than 100 MB.", "✗ Ensemble, les fichiers dépassent 100 Mo."),
     "{name} wird ausgemessen …": ("Measuring {name} …", "Mesure de {name} …"),
     "Maße: {d} mm": ("Dimensions: {d} mm", "Dimensions : {d} mm"),
     "✓ Maße: {d} mm – passt aufs Druckbett": ("✓ Dimensions: {d} mm – fits the print bed",
                                               "✓ Dimensions : {d} mm – tient sur le plateau"),
     "✗ Maße: {d} mm – zu groß für den Druckbereich ({bed} mm)": ("✗ Dimensions: {d} mm – too big for the build volume ({bed} mm)",
                                                                   "✗ Dimensions : {d} mm – trop grand pour le volume d’impression ({bed} mm)"),
-    " – als Werkstatt kannst du trotzdem anlegen.": (" – as the workshop you can still create it.",
-                                                     " – en tant qu’atelier, tu peux quand même la créer."),
-    ". Bitte verkleinern oder teilen.": (". Please scale it down or split it.", ". Réduis-le ou découpe-le."),
+    "Als Werkstatt kannst du trotzdem anlegen.": ("As the workshop you can still create it.",
+                                                  "En tant qu’atelier, tu peux quand même la créer."),
+    "Bitte verkleinern oder teilen.": ("Please scale it down or split it.", "Réduis-le ou découpe-le."),
+    "{n} Dateien": ("{n} files", "{n} fichiers"),
+    "3D-Dateien": ("3D files", "Fichiers 3D"),
+    "(Häkchen: zählt für den Preis)": ("(ticked: counts towards the price)", "(coché : compte dans le prix)"),
+    "Für den Preis zählen: {name}": ("Count towards the price: {name}", "Compter dans le prix : {name}"),
+    "Auswahl speichern": ("Save selection", "Enregistrer la sélection"),
+    "Datei löschen": ("Delete file", "Supprimer le fichier"),
+    "Welche Datei soll geöffnet werden?": ("Which file should be opened?", "Quel fichier ouvrir ?"),
+    "Weitere 3D-Dateien hinzufügen": ("Add more 3D files", "Ajouter des fichiers 3D"),
+    "Höchstens {n} Dateien pro Auftrag.": ("At most {n} files per request.", "{n} fichiers au maximum par demande."),
+    "Die letzte Datei eines Auftrags ohne Link kann nicht gelöscht werden.":
+        ("The last file of a request without a link cannot be deleted.",
+         "Le dernier fichier d’une demande sans lien ne peut pas être supprimé."),
+    "oder klicken zum Auswählen · auch mehrere, zusammen bis 100 MB":
+        ("or click to choose · several allowed, up to 100 MB in total", "ou clique pour choisir · plusieurs possibles, 100 Mo au total"),
     "Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?":
         ("The file couldn’t be read. Is it a real STL, 3MF or STEP file?",
          "Impossible de lire le fichier. Est-ce un vrai fichier STL, 3MF ou STEP ?"),
@@ -842,9 +896,9 @@ T = {
 
 # Texte, die static/*.js braucht; base.html legt sie für die gewählte Sprache als JSON in die Seite
 JS_KEYS = (
-    "✗ Die Datei ist größer als 100 MB.", "{name} wird ausgemessen …", "Maße: {d} mm",
+    "✗ Die Dateien sind zusammen größer als 100 MB.", "{name} wird ausgemessen …", "Maße: {d} mm",
     "✓ Maße: {d} mm – passt aufs Druckbett", "✗ Maße: {d} mm – zu groß für den Druckbereich ({bed} mm)",
-    " – als Werkstatt kannst du trotzdem anlegen.", ". Bitte verkleinern oder teilen.",
+    "Als Werkstatt kannst du trotzdem anlegen.", "Bitte verkleinern oder teilen.",
     "Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?", "Maße: {d} mm (B × T × H)",
     "✓ passt aufs Druckbett", "✗ größer als Druckbereich ({bed} mm)", "Modell konnte nicht angezeigt werden.",
     "E-Mail", "Angaben gemäß § 5 DDG", "Kontakt", "Telefon", "Verantwortlich für den Inhalt", "Anschrift wie oben",

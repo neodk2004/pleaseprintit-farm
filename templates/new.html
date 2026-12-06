@@ -22,11 +22,11 @@
       <p class="hint">{{ _('Manche Seiten (z. B. MakerWorld) verbieten den automatischen Abruf. Dann gibst du Titel (unten) und Bild selbst an.') }}</p></details>
     <div class="or-line">{{ _('oder') }}</div>
     <label class="drop dropzone" for="model">{{ icon('upload') }}<b>{{ _('STL, 3MF oder STEP hierher ziehen') }}</b>
-      <small>{{ _('oder klicken zum Auswählen · bis 100 MB') }}</small>
-      <input id="model" type="file" name="model" accept=".stl,.3mf,.step,.stp"></label>
-    <p id="check" class="check" aria-live="polite"></p>
+      <small>{{ _('oder klicken zum Auswählen · auch mehrere, zusammen bis 100 MB') }}</small>
+      <input id="model" type="file" name="model" accept=".stl,.3mf,.step,.stp" multiple></label>
+    <p id="check" class="check" aria-live="polite" style="white-space:pre-line"></p>
     {% if bed|select|list %}<p class="hint">{{ _('Druckbereich der Werkstatt: max. {dims} mm', dims=dec(fmt_dims(bed))) }}{% if not bed|min %} {{ _('(0 = beliebig)') }}{% endif %}</p>{% endif %}
-    <input type="hidden" name="dims_x"><input type="hidden" name="dims_y"><input type="hidden" name="dims_z">
+    <div id="dims-fields" hidden></div>
   </section>
 
   {% if options %}

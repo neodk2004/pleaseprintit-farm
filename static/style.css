@@ -233,7 +233,7 @@ label,.label-t{display:block;font-weight:600;font-size:.9rem;margin:0 0 .35rem}
 /* ---------- 8. Neuer Auftrag ---------- */
 .steps{display:grid;gap:var(--s4)}
 .step-h{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s4)}
-.step-n{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 .8rem var(--font-mono)}
+.step-n{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--paper);font:600 .8rem var(--font-mono)}
 .drop{display:grid;place-items:center;text-align:center;gap:var(--s2);padding:var(--s6) var(--s4);border:1.5px dashed var(--line-strong);
   border-radius:var(--r);background:var(--surface-2);color:var(--ink-2);cursor:pointer;transition:all var(--t) var(--ease)}
 .drop:hover,.drop.over{border-color:var(--signal);background:var(--signal-soft);color:var(--ink)}
@@ -336,6 +336,7 @@ button:disabled,.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .ok-msg{background:var(--gedruckt-bg);color:var(--gedruckt)}
 .card + .card,.card + details,details + details{margin-top:var(--s4)}
 .card h3{margin-bottom:var(--s2)}
+.step-h h3{margin:0}
 .order-title{overflow:hidden;text-overflow:ellipsis}
 .order .meta span{min-width:0;overflow-wrap:anywhere}
 
@@ -406,6 +407,13 @@ form.status .segmented button{width:100%}
 .filament-head b{font:600 1.05rem var(--font-display)}
 .chips{list-style:none;padding:0;margin:var(--s3) 0;display:flex;flex-wrap:wrap;gap:var(--s2)}
 .chips .chip{padding:.3rem .4rem .3rem .65rem}
+.chips:has(.chip-low-stock){margin-top:var(--s4);row-gap:var(--s3)}
+.picker:has(.chip-low-stock){padding-top:var(--s2);row-gap:var(--s3)}
+.chip-low-stock,.pick > .chip-low-stock{position:relative;min-inline-size:8rem;justify-content:center;border-color:var(--geplant)}
+.pick input:checked + .chip-low-stock{border-color:var(--geplant)}
+.chip-stock-label{position:absolute;inset-block-start:0;inset-inline-start:50%;transform:translate(-50%,-55%);
+  padding-inline:.25rem;background:var(--surface);color:var(--geplant);font-size:.6875rem;font-weight:650;line-height:1.2;white-space:nowrap;
+  pointer-events:none}
 .chips form{display:inline;margin:0}
 .chips .btn-link{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:1rem;line-height:1}
 .chips .btn-link:hover{background:var(--abgelehnt-bg)}
@@ -673,17 +681,52 @@ textarea{min-height:8rem;resize:vertical;line-height:1.5;font-size:.92rem}
 [data-design=pop] #viewer{border:2px solid var(--edge);box-shadow:var(--shadow)}
 [data-design=terminal] #viewer,[data-design=zeitung] #viewer{border-color:var(--line-strong)}
 
-/* Farm: Aufträge auf Drucker ziehen (nur mit Maus sinnvoll) */
-.drop{position:sticky;top:var(--s2);z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-bottom:var(--s3)}
-.drop .hint{flex-basis:100%;margin:0}
-.drop .drop-target{flex:1 1 9rem;padding:var(--s4) var(--s3);border:2px dashed var(--line);border-radius:var(--r);background:transparent;color:inherit;font:inherit;font-weight:600;opacity:1}
-.drop-target.over{border-style:solid;border-color:var(--signal);background:color-mix(in srgb,var(--signal) 18%,transparent)}
-.drop.dragging .drop-target:disabled{opacity:.3}
-li[draggable=true]{cursor:grab}
-@media (pointer:coarse){.drop{display:none}}
+/* Farm: Aufträge auf Drucker ziehen (nur mit Maus sinnvoll). Dock unten, über allem; die Liste scrollt dahinter. */
+li[data-id]{cursor:grab;user-select:none}
+li.gone{outline:2px dashed var(--line-strong);border-radius:var(--r)}
+li.gone>*{visibility:hidden}
+li.wait{opacity:.5;pointer-events:none}
+.dock-hint{margin:0 0 var(--s3)}
+.dock{position:fixed;z-index:40;left:50%;bottom:var(--s4);display:flex;flex-wrap:wrap;gap:var(--s3);width:max-content;min-width:min(38rem,94vw);max-width:94vw;max-height:45vh;overflow-y:auto;margin:0;padding:var(--s3);
+  background:color-mix(in srgb,var(--surface) 94%,transparent);border:1px solid var(--line-strong);border-radius:var(--r-lg);box-shadow:var(--shadow-lift),0 20px 50px rgba(0,0,0,.3);
+  visibility:hidden;transform:translate(-50%,150%);transition:transform .45s cubic-bezier(.34,1.56,.64,1),visibility .45s}
+.dock.dragging,.dock.keep{visibility:visible;transform:translate(-50%,0)}
+body:has(.dock.keep){padding-bottom:13rem}
+.zone{position:relative;flex:1 1 9rem;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;padding:var(--s3);border:2px solid var(--line);border-radius:var(--r);text-align:center;font-weight:600;
+  transition:transform var(--t) var(--ease-out),border-color var(--t),background-color var(--t),opacity var(--t)}
+.zone small{font-weight:400;font-size:.8rem;color:var(--ink-2)}
+.zone .count{display:inline-block;min-width:1.5em;border-radius:99px;background:var(--surface-2);font:600 .8rem var(--font-mono)}
+.zone .printer-pic{pointer-events:none}
+.dragging .zone.ok{border-style:dashed;border-color:var(--signal)}
+.dragging .zone.no{opacity:.35;filter:grayscale(1)}
+.dragging .zone.no small{font-size:0}
+.dragging .zone.no small::after{content:attr(data-no);font-size:.8rem}
+.dragging .zone.over{border-style:solid;background:var(--signal-soft);transform:scale(1.05)}
+.ghost{position:fixed;left:0;top:0;z-index:50;pointer-events:none;display:flex;align-items:center;gap:var(--s3);width:18rem;padding:var(--s2) var(--s3);background:var(--surface);border:1.5px solid var(--signal);border-radius:var(--r);box-shadow:0 24px 40px -12px rgba(0,0,0,.6)}
+.ghost .thumb{width:44px;flex:none}
+.ghost .kind{display:none}
+.ghost>span:last-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+.ghost.fly{transition:transform .35s var(--ease-out),opacity .35s}
+/* Verarbeitung: Düse fährt, Schichten wachsen, dann Häkchen */
+.proc{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;border-radius:inherit;background:var(--signal-soft);opacity:0;pointer-events:none;transition:opacity var(--t)}
+.proc::before{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,color-mix(in srgb,var(--brand) 45%,transparent) 0 2px,color-mix(in srgb,var(--brand) 18%,transparent) 2px 5px);clip-path:inset(100% 0 0 0)}
+.proc::after{content:"";position:absolute;left:calc(50% - 9px);bottom:0;width:18px;height:10px;background:var(--ink);clip-path:polygon(0 0,100% 0,60% 100%,40% 100%)}
+.proc b{position:relative;z-index:1;padding:.15rem .6rem;border-radius:99px;background:var(--surface);font-size:.85rem}
+.zone.busy .proc,.zone.done .proc,.zone.failed .proc{opacity:1}
+.zone.busy .proc::before{animation:layers 1.4s steps(14) forwards}
+.zone.busy .proc::after{animation:head .35s ease-in-out infinite alternate,head-up 1.4s steps(14) forwards}
+.zone.done .proc{background:var(--signal);color:var(--on-signal)}
+.zone.done .proc b{background:none;font-size:1.05rem}
+.zone.failed .proc{background:var(--abgelehnt-bg);color:var(--abgelehnt)}
+.zone.done .proc::before,.zone.done .proc::after,.zone.failed .proc::after{display:none}
+@keyframes layers{to{clip-path:inset(0)}}
+@keyframes head{from{transform:translateX(-35px)}to{transform:translateX(35px)}}
+@keyframes head-up{to{bottom:calc(100% - 10px)}}
+@media (pointer:coarse){.dock,.dock-hint{display:none}body:has(.dock.keep){padding-bottom:0}li[data-id]{cursor:auto;user-select:auto}}
+@media (prefers-reduced-motion:reduce){.dock,.zone,.ghost.fly{transition:none}.proc::before,.proc::after{animation:none!important}.zone.busy .proc::before{clip-path:none}}
 .printer-pic{width:3.5rem;height:3.5rem;object-fit:cover;border-radius:var(--r-sm);flex:none}
-.drop-target .printer-pic{display:block;margin:0 auto var(--s2);pointer-events:none}
 .farm-stats{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:var(--s3)}
 .farm-stats li{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2);padding:var(--s3);border:1px solid var(--line);border-radius:var(--r)}
 .farm-stats .mono{font-size:.82rem;color:var(--ink-2)}
 .printer-add>label:has(input[type=file]){flex-basis:100%}
+#homescreen [hidden]{display:none}

@@ -7,7 +7,7 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 **Deutsch:** Die Edition für mehrere Drucker, noch als Beta. Der Autor hat selbst nur einen Drucker und freut sich über Tester. Rückmeldungen gern auf Deutsch als [Issue](https://github.com/neodk2004/pleaseprintit-farm/issues). Die Oberfläche ist auf Deutsch, Englisch und Französisch.
 
 <p align="center">
-  <img src="docs/drag-and-drop.png" alt="Request queue with a drop bar above it: drag a request onto one of the printers to assign it" width="80%">
+  <img src="docs/drag-and-drop.png" alt="Request queue with a printer dock at the bottom: drag a request onto one of the printers to assign it" width="80%">
 </p>
 <p align="center"><sub>Assign requests by dragging them onto a printer. Demo data.</sub></p>
 

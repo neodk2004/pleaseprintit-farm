@@ -44,22 +44,25 @@
 {% endif %}
 
 {% if drag %}
-<form id="drop" class="drop card" method="post" data-url="{{ url_for('assign_printer', link_id=0) }}">
+<p class="hint dock-hint">{{ _('Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.') }}</p>
+<form id="drop" class="dock{{ ' keep' if queued.values()|sum }}" data-url="{{ url_for('assign_printer', link_id=0) }}"
+  data-busy="{{ _('wird zugewiesen …') }}" data-done="✓ {{ _('zugewiesen') }}" data-failed="{{ _('Zuweisen fehlgeschlagen') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-  <p class="hint">{{ _('Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.') }}</p>
-  {% for p in farm if p.active %}<button class="drop-target" type="submit" name="printer_id" value="{{ p.id }}" disabled>{% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="" draggable="false">{% endif %}{{ p.name }}</button>{% endfor %}
-  <button class="drop-target" type="submit" name="printer_id" value="" disabled>{{ _('Nicht zugewiesen') }}</button>
+  {% for p in farm if p.active %}<div class="zone" data-id="{{ p.id }}" data-name="{{ p.name }}">
+    {% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="">{% endif %}<span>{{ p.name }} <span class="count">{{ queued.get(p.id, 0) }}</span></span>
+    <small data-no="{{ _('passt nicht') }}">{{ _('hier ablegen') }}</small><span class="proc" aria-live="polite"><b></b></span></div>{% endfor %}
+  <div class="zone" data-id="" data-name=""><span>{{ _('Nicht zugewiesen') }}</span><small>{{ _('hier ablegen') }}</small><span class="proc" aria-live="polite"><b></b></span></div>
 </form>
 <script src="{{ url_for('static', filename='drag.js') }}" defer></script>
 {% endif %}
 
 {% if entries %}
 <ul class="orders">
-{% for e in entries %}{% set c = costs[e.id] %}<li class="rise{{ ' select-row' if g.admin }}" style="--i:{{ [loop.index0, 10]|min + 3 }}"{% if e.id in drag %} draggable="true" data-id="{{ e.id }}" data-fits="{{ drag[e.id] }}"{% endif %}>
+{% for e in entries %}{% set c = costs[e.id] %}<li class="rise{{ ' select-row' if g.admin }}" style="--i:{{ [loop.index0, 10]|min + 3 }}"{% if e.id in drag %} data-id="{{ e.id }}" data-fits="{{ drag[e.id] }}" data-on="{{ e.printer_id or '' }}"{% endif %}>
   {% if g.admin %}<input type="checkbox" name="id" value="{{ e.id }}" form="bulk" aria-label="{{ _('Auftrag {nr} auswählen', nr='%04d'|format(e.id)) }}">{% endif %}
   <a class="order" draggable="false" data-s="{{ e.status }}" href="{{ url_for('entry', link_id=e.id) }}">
     {{ thumb(e) }}
-    <span style="min-width:0"><span class="order-head">{{ nr(e) }}{{ badge(e.status) }}{% set p = pays[e.id] %}{% if p and (p.needs or p.paid) %}<span class="chip">{{ icon('coin') }}{{ _('bezahlt') if p.paid else cur() ~ ' ' ~ _('offen') }}</span>{% endif %}{% if e.filament %}{{ filament_chip(e) }}{% endif %}{% if farm and e.printer_id in printer_names %}<span class="chip">{{ printer_names[e.printer_id] }}</span>{% endif %}</span>
+    <span style="min-width:0"><span class="order-head">{{ nr(e) }}{{ badge(e.status) }}{% set p = pays[e.id] %}{% if p and (p.needs or p.paid) %}<span class="chip">{{ icon('coin') }}{{ _('bezahlt') if p.paid else cur() ~ ' ' ~ _('offen') }}</span>{% endif %}{% if e.filament %}{{ filament_chip(e) }}{% endif %}{% if farm and e.printer_id in printer_names %}<span class="chip printer-chip">{{ printer_names[e.printer_id] }}</span>{% endif %}</span>
       <span class="order-title">{{ e.title }}</span>
       <span class="meta">
         {%- if g.admin %}<span>{{ icon('users') }}{{ e.user_name or _('ich') }}</span>{% endif %}

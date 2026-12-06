@@ -1,5 +1,5 @@
 // Neuer Auftrag: 3D-Datei schon im Browser ausmessen und gegen den Druckbereich prüfen; Ablagefeld.
-import { fitsAny, fmt, kindOf, largestBed, measure, parseBeds, parseModel, t, unlimited } from './model.js';
+import { checkFiles, parseBeds, t } from './model.js';
 
 const form = document.getElementById('order');
 const fileIn = form.elements.model;
@@ -7,38 +7,41 @@ const urlIn = form.elements.url;
 const check = document.getElementById('check');
 const submit = form.querySelector('button[type=submit]');
 const beds = parseBeds(form.dataset.bed);   // Farm: alle aktiven Drucker, ein Modell muss auf mindestens einen passen
-const bed = largestBed(beds);               // für die Anzeige
 const admin = form.dataset.admin === '1';
-const MAX = 100 * 1024 * 1024;
 
 function say(text, cls) { check.textContent = text; check.className = 'check ' + (cls || ''); }
-function setDims(d) { ['x', 'y', 'z'].forEach((a, i) => { form.elements['dims_' + a].value = d ? d[i].toFixed(2) : ''; }); }
+// je Datei ein Satz dims_x/y/z in Auswahl-Reihenfolge (leer, wenn nicht messbar)
+function setDims(list) {
+  document.getElementById('dims-fields').replaceChildren(...(list || []).flatMap((d) => ['x', 'y', 'z'].map((a, i) => {
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = 'dims_' + a;
+    input.value = d ? d[i].toFixed(2) : '';
+    return input;
+  })));
+}
 
+let run = 0;   // neue Auswahl während des Messens: altes Ergebnis verwerfen
 fileIn.addEventListener('change', async () => {
+  const mine = ++run;
   setDims(null);
   submit.disabled = false;
   say('');
-  const file = fileIn.files[0];
-  if (!file) return;
+  const files = fileIn.files;
+  if (!files.length) return;
   urlIn.value = '';                       // entweder Link oder Datei
-  if (file.size > MAX) { say(t('✗ Die Datei ist größer als 100 MB.'), 'bad'); submit.disabled = true; return; }
-  say(t('{name} wird ausgemessen …', { name: file.name }));
-  try {
-    const d = measure(await parseModel(await file.arrayBuffer(), kindOf(file.name)));
-    setDims(d);
-    if (unlimited(beds)) return say(t('Maße: {d} mm', { d: fmt(d) }), 'ok');
-    if (fitsAny(d, beds)) return say(t('✓ Maße: {d} mm – passt aufs Druckbett', { d: fmt(d) }), 'ok');
-    say(t('✗ Maße: {d} mm – zu groß für den Druckbereich ({bed} mm)', { d: fmt(d), bed: fmt(bed) }) +
-        (admin ? t(' – als Werkstatt kannst du trotzdem anlegen.') : t('. Bitte verkleinern oder teilen.')), 'bad');
-    if (!admin) submit.disabled = true;
-  } catch (err) {
-    console.error(err);
-    say(t('Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?'), 'bad');
-  }
+  say(t('{name} wird ausgemessen …', { name: [...files].map((f) => f.name).join(', ') }));
+  const r = await checkFiles(files, beds);
+  if (mine !== run) return;
+  setDims(r.dims);
+  const tooBig = r.bad && !r.tooBig;
+  say(r.text + (tooBig ? '\n' + (admin ? t('Als Werkstatt kannst du trotzdem anlegen.') : t('Bitte verkleinern oder teilen.')) : ''),
+      r.bad ? 'bad' : 'ok');
+  if (r.tooBig || (r.bad && !admin)) submit.disabled = true;
 });
 
 urlIn.addEventListener('input', () => {
-  if (urlIn.value && fileIn.value) { fileIn.value = ''; setDims(null); say(''); submit.disabled = false; }
+  if (urlIn.value && fileIn.value) { fileIn.value = ''; run++; setDims(null); say(''); submit.disabled = false; }
 });
 
 // Ablagefeld hervorheben, solange eine Datei darübergezogen wird (das Ablegen selbst übernimmt das Datei-Feld)

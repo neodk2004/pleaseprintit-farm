@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.0-beta.4] – 2026-12-06
+
+Based on PleasePrintit 1.12.0.
+
+### Added
+- Several 3D files per request (up to 20). Each file has to fit at least one active printer; assigning a request to a printer, the suggestion and automatic assignment check every file against that printer's build volume.
+- Bambuddy sync with prices and stock, optionally on a schedule; used-up colours disappear, low stock is flagged (contributed by bucketphobia).
+- A hint on how to put the app on the home screen of phones and tablets.
+
+### Changed
+- Drag and drop redesigned: a printer dock slides up from the bottom while you drag and stays visible as long as open requests are assigned; the list scrolls behind it. Each printer shows how many open requests it has.
+- The dragged request follows the pointer as a card; printers that don't fit are greyed out. Esc cancels.
+- Assigning no longer reloads the page; an animation shows the progress and “assigned” only appears once the server has saved it.
+
+### Fixed
+- The old drop bar took over the styles of the upload field and was far too large.
+- Open redirect after sign-in (tab character in the `next` parameter), taken over from the core. Please update.
+
 ## [0.1.0-beta.3] – 2026-12-05
 
 ### Added

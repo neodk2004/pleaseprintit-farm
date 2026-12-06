@@ -57,6 +57,9 @@ def check(archive):
         rows = con.execute("SELECT image, file FROM links").fetchall()
         missing = [n for img, f in rows for n in (f"images/{img}" if img else None, f"models/{f}" if f else None)
                    if n and not os.path.isfile(os.path.join(tmp, n))]
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parts'").fetchone():
+            missing += [f"models/{f}" for (f,) in con.execute("SELECT file FROM parts")
+                        if f"models/{f}" not in missing and not os.path.isfile(os.path.join(tmp, "models", f))]
         assert not missing, f"fehlende Dateien: {missing}"
         users = con.execute("SELECT COUNT(*) FROM users").fetchone()[0] if con.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'users'").fetchone() else 0

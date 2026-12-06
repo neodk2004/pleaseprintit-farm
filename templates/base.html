@@ -12,6 +12,7 @@
 {% if edition %}<link rel="stylesheet" href="{{ url_for('static', filename='farm.css') }}">{% endif %}
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='paste.js') }}" defer></script>
+{% if g.admin or g.user %}<script src="{{ url_for('static', filename='homescreen.js') }}" defer></script>{% endif %}
 <script type="application/json" id="i18n">{{ js_texts()|tojson }}</script>
 </head><body>
 {% include "_icons.html" %}
@@ -39,6 +40,20 @@
 {% endif %}
 <main id="inhalt" class="{% block main_class %}{% endblock %}">
 {% if error and not self.main_class() %}<p class="err" role="alert">{{ icon('info') }}{{ error }}</p>{% endif %}
+{% if g.admin or g.user %}
+<aside id="homescreen" class="card" style="margin-bottom:var(--s4)" hidden>
+  <h3>{{ _('Als App auf den Startbildschirm') }}</h3>
+  <div data-os="ios" hidden>
+    <p>{{ _('Tippe im Browser auf „Teilen“ (eventuell erst auf „…“) und dann auf „Zum Home-Bildschirm“.') }}</p>
+    <p class="hint">{{ _('In der App vom Home-Bildschirm meldest du dich einmal neu an.') }}</p>
+  </div>
+  <p data-os="android" hidden>{{ _('Öffne das Menü deines Browsers (⋮) und tippe auf „App installieren“ oder „Zum Startbildschirm hinzufügen“.') }}</p>
+  <div class="row" style="margin-top:var(--s3);flex-wrap:wrap;gap:var(--s3)">
+    <button type="button" class="btn btn-primary" data-install hidden>{{ _('App installieren') }}</button>
+    <button type="button" class="btn" data-dismiss>{{ _('Nicht mehr anzeigen') }}</button>
+  </div>
+</aside>
+{% endif %}
 {% block body %}{% endblock %}
 </main>
 {% if not self.main_class() %}
