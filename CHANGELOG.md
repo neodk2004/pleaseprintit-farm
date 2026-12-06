@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- OIDC settings for password-free sign-in, automatic signup, automatic redirect, custom scopes and group-based roles.
+
 ## [0.1.0-beta.5] – 2026-12-06
 
 Based on PleasePrintit 1.12.1. Includes everything of 0.1.0-beta.4 from earlier the same day.
