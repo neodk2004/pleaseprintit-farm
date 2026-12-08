@@ -1020,6 +1020,26 @@ T = {
     "Erst einen Preis festlegen.": ("Set a price first.", "Fixe d'abord un prix."),
     "Das Guthaben kann nicht unter 0 fallen.": ("The credit cannot drop below 0.", "Le crédit ne peut pas passer sous 0."),
     # --- Farm: mehrere Drucker ---
+    "offline": ("offline", "hors ligne"),
+    "druckt": ("printing", "impression"),
+    "pausiert": ("paused", "en pause"),
+    "Fehler": ("error", "erreur"),
+    "frei": ("idle", "libre"),
+    "optional": ("optional", "facultatif"),
+    "Moonraker-Anbindung": ("Moonraker connection", "Connexion Moonraker"),
+    "(sonst gilt MOONRAKER_API_KEY aus der .env)": ("(otherwise MOONRAKER_API_KEY from .env applies)", "(sinon MOONRAKER_API_KEY du .env s’applique)"),
+    "Für Drucker mit Klipper und Moonraker, z. B. Creality K2 (Port 4408). Dann schickst du geslictes G-code vom Auftrag aus an diesen Drucker und siehst seinen Zustand in der Warteschlange. Der API-Schlüssel ist optional, wird verschlüsselt gespeichert und nie wieder angezeigt.":
+        ("For printers with Klipper and Moonraker, e.g. Creality K2 (port 4408). You can then send sliced G-code from a request to this printer and see its state in the queue. The API key is optional, stored encrypted, and never shown again.",
+         "Pour les imprimantes avec Klipper et Moonraker, p. ex. Creality K2 (port 4408). Tu peux alors envoyer le G-code tranché depuis une demande vers cette imprimante et voir son état dans la file. La clé API est facultative, chiffrée, et n’est plus jamais affichée."),
+    "Die Moonraker-Anbindung gilt jetzt pro Drucker. Die bisherige hängt an „{name}“. Prüf, ob das der richtige Drucker ist.":
+        ("The Moonraker connection is now set per printer. The previous one is attached to “{name}”. Check that this is the right printer.",
+         "La connexion Moonraker se règle maintenant par imprimante. L’ancienne est rattachée à « {name} ». Vérifie que c’est la bonne imprimante."),
+    "Teil den Auftrag einem Drucker mit Moonraker-Anbindung zu, dann kannst du ihn von hier aus senden: {names}.":
+        ("Assign the request to a printer with a Moonraker connection, then you can send it from here: {names}.",
+         "Attribue la demande à une imprimante avec une connexion Moonraker, puis tu pourras l’envoyer d’ici : {names}."),
+    "Teil den Auftrag zuerst einem Drucker mit Moonraker-Anbindung zu (Einstellungen → Drucker).":
+        ("First assign the request to a printer with a Moonraker connection (Settings → Printers).",
+         "Attribue d’abord la demande à une imprimante avec une connexion Moonraker (Paramètres → Imprimantes)."),
     "Deine Drucker": ("Your printers", "Tes imprimantes"),
     "Drucker {n}": ("Printer {n}", "Imprimante {n}"),
     "Name des Druckers": ("Printer name", "Nom de l'imprimante"),

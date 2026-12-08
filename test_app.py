@@ -1904,13 +1904,17 @@ assert admin.post("/settings/bambuddy/import").status_code == 409
 assert not sql("SELECT id FROM colors WHERE name = 'Vor Wiederherstellung'")
 
 # Moonraker: Adresse nur für die Werkstatt, Start nur bei Status geplant, Freunde sehen das Formular nicht
-assert anna.post("/settings/printer", data={"printer_url": "http://192.168.1.50:4408"}).status_code == 403
-assert anna.post("/settings/printer/test").status_code == 403
-assert admin.post("/settings/printer", data={"printer_url": "http://user:pw@192.168.1.50"}).status_code == 400
-assert admin.post("/settings/printer", data={"printer_url": " http://192.168.1.50:4408/ ", "printer_key": "geheim"}).status_code == 302
+# Farm: Die Anbindung hängt am Drucker. Hier ist nur einer angebunden, ein nicht zugeteilter Auftrag geht an ihn.
+K2P = sql("SELECT id FROM printers WHERE active = 1 ORDER BY position, id")[0][0]
+K2 = f"/settings/printers/{K2P}/k2"
+assert anna.post(K2, data={"printer_url": "http://192.168.1.50:4408"}).status_code == 403
+assert anna.post(K2 + "/test").status_code == 403
+assert admin.post(K2, data={"printer_url": "http://user:pw@192.168.1.50"}).status_code == 400
+assert admin.post(K2, data={"printer_url": " http://192.168.1.50:4408/ ", "printer_key": "geheim"}).status_code == 302
 page = admin.get("/settings?tab=drucker").data.decode()
 assert "192.168.1.50:4408" in page and "gesetzt" in page and "Verbindung prüfen" in page
 k2_id = anna_id
+sql("UPDATE links SET printer_id = NULL WHERE id = ?", k2_id)   # nicht zugeteilt: geht an den einzigen angebundenen
 admin.post(f"/entry/{k2_id}/status", data={"status": "neu"})
 
 
@@ -1992,18 +1996,18 @@ with patch.object(A.moonraker, "cached_status", return_value={
     assert "alt.gcode" in admin.get("/").data.decode()
     assert "alt.gcode" not in anna.get("/").data.decode()
 with patch.object(A.moonraker, "check", return_value={"version": "v0.9.0", "klippy": "ready"}):
-    checked = admin.post("/settings/printer/test", data={"printer_url": "http://192.168.1.50:4408"})
+    checked = admin.post(K2 + "/test", data={"printer_url": "http://192.168.1.50:4408"})
     assert checked.status_code == 200 and "v0.9.0" in checked.data.decode()
 with patch.object(A.moonraker, "check", side_effect=A.moonraker.PrinterError("offline")):
-    down = admin.post("/settings/printer/test", data={"printer_url": "http://192.168.1.50:4408"})
+    down = admin.post(K2 + "/test", data={"printer_url": "http://192.168.1.50:4408"})
     assert down.status_code == 502 and "nicht erreichbar" in down.data.decode()
 
 # Kamera: Standbild nur bei complete und leerem Foto, Livebild nur für diesen Druck
 JPEG = b"\xff\xd8\xff" + b"\0" * 12
 job = f"auftrag-{k2_id}-teil.gcode"
-assert admin.post("/settings/printer", data={"printer_url": "http://192.168.1.50:4408",
+assert admin.post(K2, data={"printer_url": "http://192.168.1.50:4408",
     "camera_url": "http://user:pw@192.168.1.5/bild"}).status_code == 400
-assert admin.post("/settings/printer", data={"printer_url": "http://192.168.1.50:4408",
+assert admin.post(K2, data={"printer_url": "http://192.168.1.50:4408",
     "camera_url": "http://192.168.1.5:1984/api/frame.jpeg?src=k2"}).status_code == 302
 assert "frame.jpeg?src=k2" in admin.get("/settings?tab=drucker").data.decode()
 
@@ -2088,7 +2092,7 @@ with patch.object(A.moonraker, "cached_status", return_value=printer("complete",
     A.capture_due()
 assert sql("SELECT video FROM links WHERE id = ?", k2_id)[0][0] is None
 assert not any(name.startswith(f"{k2_id}-zeitraffer-") for name in os.listdir(A.IMAGES))
-assert admin.post("/settings/printer", data={"printer_url": "http://192.168.1.50:4408",
+assert admin.post(K2, data={"printer_url": "http://192.168.1.50:4408",
     "camera_url": ""}).status_code == 302
 with patch.object(A.moonraker, "cached_status", return_value=printer("complete", job)), \
         patch.object(A.creality, "videos", return_value=[dict(clip, size=A.creality.MAX_VIDEO + 1)]), \
@@ -2110,7 +2114,7 @@ with patch.object(A.moonraker, "cached_status", return_value=printer("complete",
     assert anna.get(f"/video/{video_name}").data == MP4
     assert ben.get(f"/video/{video_name}").status_code == 404
 # Drucker meldet weiter „fertig“: Ist alles da, wird nichts mehr geladen; fremde Drucke und nach CAPTURE_MAX auch nicht
-admin.post("/settings/printer", data={"printer_url": "http://192.168.1.50:4408",
+admin.post(K2, data={"printer_url": "http://192.168.1.50:4408",
                                       "camera_url": "http://192.168.1.5:1984/api/frame.jpeg?src=k2"})
 for state_file in (job, "fremd.gcode"):
     with patch.object(A.moonraker, "cached_status", return_value=printer("complete", state_file)), \
@@ -2124,6 +2128,108 @@ with patch.object(A.moonraker, "cached_status", return_value=printer("complete",
     A.capture_due()
 assert vids.call_count == 0, "nach der Obergrenze kein Abruf mehr"
 sql("UPDATE links SET video = ? WHERE id = ?", video_name, k2_id)
+
+# Farm: mehrere Drucker mit eigener Moonraker-Anbindung
+admin.post("/settings/printers", data={"name": "K2 rechts"})
+P2 = sql("SELECT id FROM printers WHERE name = 'K2 rechts'")[0][0]
+P1_NAME = sql("SELECT name FROM printers WHERE id = ?", K2P)[0][0]
+assert anna.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408"}).status_code == 403
+assert admin.post("/settings/printers/9999/k2", data={"printer_url": "http://192.168.1.70:4408"}).status_code == 404
+assert admin.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408", "printer_key": "zwei"}).status_code == 302
+assert sql("SELECT moonraker_url FROM printers WHERE id = ?", K2P)[0][0] == "http://192.168.1.50:4408", "der erste bleibt, wie er war"
+page = admin.get("/settings?tab=drucker").data.decode()
+assert f'id="k2-{P2}"' in page and "192.168.1.60:4408" in page and "192.168.1.50:4408" in page
+
+
+def by_host(**states):
+    """cached_status-Ersatz: Zustand je Drucker-Adresse; notiert, wer gefragt wurde."""
+    asked = []
+
+    def status(url, key):
+        asked.append((url, key))
+        return next((v for host, v in states.items() if host in url), printer("standby", ""))
+    status.asked = asked
+    return status
+
+
+left, right = P1_NAME, "K2 rechts"
+with patch.object(A.moonraker, "cached_status", side_effect=by_host(**{"192.168.1.60": printer("printing", "rechts.gcode")})):
+    queue = admin.get("/").data.decode()
+assert f"<b>{left}:</b>" in queue and f"<b>{right}:</b>" in queue and "rechts.gcode" in queue
+assert 'data-state="printing"' in queue and 'data-state="standby"' in queue, "Zustand je Drucker im Dock"
+# geplant, nicht zugeteilt, zwei angebunden: kein Senden, nur der Hinweis
+sql("UPDATE links SET printer_id = NULL WHERE id = ?", k2_id)
+with patch.object(A.moonraker, "cached_status", side_effect=by_host()):
+    page = admin.get(f"/entry/{k2_id}").data.decode()
+assert "Moonraker-Anbindung zu" in page and right in page and 'name="gcode"' not in page
+refused = admin.post(f"/entry/{k2_id}/print", data=gcode_form(**{"slot-1": "ext"}), content_type="multipart/form-data")
+assert refused.status_code == 400 and "Moonraker-Anbindung" in refused.data.decode()
+# dem rechten Drucker zugeteilt: Senden geht an dessen Adresse mit dessen Schlüssel
+sql("UPDATE links SET printer_id = ? WHERE id = ?", P2, k2_id)
+with patch.object(A.moonraker, "upload", side_effect=read_sent) as uploaded, \
+        patch.object(A.moonraker, "gcode_root", return_value="/mnt/UDISK/printer_data/gcodes"), \
+        patch.object(A.creality, "begin") as began, patch.object(A.moonraker, "cached_status", side_effect=by_host()), \
+        patch.object(A.creality, "cached_slots", return_value=CFS) as slots_of:
+    page = admin.get(f"/entry/{k2_id}").data.decode()
+    assert f"<b>{right}:</b>" in page and 'name="gcode"' in page
+    assert slots_of.call_args[0][0] == "192.168.1.60", "CFS-Fächer vom zugeteilten Drucker"
+    sent = admin.post(f"/entry/{k2_id}/print", data=gcode_form(**{"slot-1": "ext"}), content_type="multipart/form-data")
+    assert sent.status_code == 302, sent.data[:300]
+    assert uploaded.call_args[0][0] == "http://192.168.1.60:4408" and uploaded.call_args[0][1] == "zwei"
+    assert began.call_args[0][0] == "192.168.1.60"
+# Livebild nur mit Kamera am zugeteilten Drucker
+with patch.object(A.moonraker, "cached_status", side_effect=by_host(**{"192.168.1.60": printer("printing", job)})), \
+        patch.object(A.camera, "fetch", return_value=JPEG):
+    assert admin.get(f"/entry/{k2_id}/camera").status_code == 404, "rechts hat keine Kamera"
+admin.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408", "camera_url": "http://192.168.1.6:1984/api/frame.jpeg?src=r"})
+with patch.object(A.moonraker, "cached_status", side_effect=by_host(**{"192.168.1.60": printer("printing", job)})), \
+        patch.object(A.camera, "fetch", return_value=JPEG) as shot_from:
+    assert admin.get(f"/entry/{k2_id}/camera").data == JPEG
+    assert "192.168.1.6:1984" in shot_from.call_args[0][0]
+# Hintergrund: jeder angebundene Drucker wird gefragt, jeder mit seinem Schlüssel
+asking = by_host()
+with patch.object(A.moonraker, "cached_status", side_effect=asking):
+    A.capture_due()
+assert {u for u, _k in asking.asked} == {"http://192.168.1.50:4408", "http://192.168.1.60:4408"}
+assert ("http://192.168.1.60:4408", "zwei") in asking.asked
+# Löschen nimmt den Schlüssel mit (SQLite vergibt die Nummer sonst an den nächsten Drucker)
+sql("UPDATE links SET printer_id = ? WHERE id = ?", K2P, k2_id)
+assert sql("SELECT 1 FROM settings WHERE key = ?", f"secret:MOONRAKER_API_KEY_{P2}")
+assert admin.post(f"/settings/printers/{P2}/delete").status_code == 302
+assert not sql("SELECT 1 FROM settings WHERE key = ?", f"secret:MOONRAKER_API_KEY_{P2}")
+# Update von beta.8: die eine Anbindung wandert an den ersten aktiven Drucker, mit Hinweis bei mehreren
+admin.post("/settings/printers", data={"name": "Ohne Anbindung"})
+with A.db() as con:
+    con.execute("UPDATE printers SET moonraker_url = NULL, camera_url = NULL")
+    con.execute("DELETE FROM settings WHERE key LIKE 'secret:MOONRAKER_API_KEY%'")
+    A.put_setting(con, "printer_url", "http://192.168.1.80:4408")
+    A.put_setting(con, "camera_url", "http://192.168.1.8:1984/api/frame.jpeg?src=alt")
+    A.put_secret(con, "MOONRAKER_API_KEY", "alt")
+first = sql("SELECT id, name FROM printers ORDER BY active DESC, position, id")[0]
+with A.db() as con:
+    assert A.k2_key(con, first[0]) == "alt"
+assert sql("SELECT moonraker_url, camera_url FROM printers WHERE id = ?", first[0]) == [
+    ("http://192.168.1.80:4408", "http://192.168.1.8:1984/api/frame.jpeg?src=alt")]
+assert not sql("SELECT 1 FROM settings WHERE key IN ('printer_url', 'camera_url', 'secret:MOONRAKER_API_KEY')")
+assert first[1] in admin.get("/settings?tab=drucker").data.decode() and sql("SELECT value FROM settings WHERE key = 'k2_moved'") == [(first[1],)]
+admin.post(f"/settings/printers/{K2P}/k2", data={"printer_url": "http://192.168.1.50:4408", "printer_key": "geheim",
+                                                 "camera_url": "http://192.168.1.5:1984/api/frame.jpeg?src=k2"})
+assert sql("SELECT value FROM settings WHERE key = 'k2_moved'") == [("",)], "Hinweis weg, sobald eine Anbindung gespeichert ist"
+if first[0] != K2P:
+    admin.post(f"/settings/printers/{first[0]}/k2", data={"printer_url": "", "clear_printer_key": "1"})
+gone = sql("SELECT id FROM printers WHERE name = 'Ohne Anbindung'")[0][0]
+assert admin.post(f"/settings/printers/{gone}/delete").status_code == 302
+assert [u for (u,) in sql("SELECT moonraker_url FROM printers WHERE moonraker_url IS NOT NULL")] == ["http://192.168.1.50:4408"]
+# gemeinsamer Schlüssel aus der .env: gilt nur, wo kein eigener gesetzt ist, und sperrt das Feld nicht
+os.environ["MOONRAKER_API_KEY"] = "gemeinsam"
+with A.db() as con:
+    assert A.k2_key(con, K2P) == "geheim"
+    A.put_secret(con, f"MOONRAKER_API_KEY_{K2P}", "")
+    assert A.k2_key(con, K2P) == "gemeinsam"
+    A.put_secret(con, f"MOONRAKER_API_KEY_{K2P}", "geheim")
+page = admin.get("/settings?tab=drucker").data.decode()
+assert "sonst gilt MOONRAKER_API_KEY" in page and f'id="printer-key-{K2P}" type="password" name="printer_key" maxlength="300" autocomplete="new-password">' in page
+del os.environ["MOONRAKER_API_KEY"]
 os.environ["SMTP_HOST"] = "smtp.example.org"
 mails = []
 A.mail.send = A.mail.send_now = lambda m: mails.append(m)

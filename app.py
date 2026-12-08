@@ -17,6 +17,7 @@ import time
 import urllib.request
 import zlib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from math import isfinite
@@ -120,6 +121,10 @@ def db():
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users (oidc)")
     if "image" not in {r["name"] for r in con.execute("PRAGMA table_info(printers)")}:
         con.execute("ALTER TABLE printers ADD COLUMN image TEXT")   # Farm: optionales Bild zum Wiedererkennen
+    if "moonraker_url" not in {r["name"] for r in con.execute("PRAGMA table_info(printers)")}:
+        # Farm: Moonraker-Anbindung pro Drucker (Adresse, go2rtc-Kamera); der API-Schlüssel liegt als secret:MOONRAKER_API_KEY_<id>
+        con.execute("ALTER TABLE printers ADD COLUMN moonraker_url TEXT")
+        con.execute("ALTER TABLE printers ADD COLUMN camera_url TEXT")
     if "prepay" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN prepay INTEGER NOT NULL DEFAULT 0")   # 1 = zahlt vorab (siehe pay_mode)
     fcols = {r["name"] for r in con.execute("PRAGMA table_info(filaments)")}
@@ -160,6 +165,16 @@ def db():
         con.execute("INSERT INTO printers (name, bed_x, bed_y, bed_z) SELECT ?, ?, ?, ? "
                     "WHERE NOT EXISTS (SELECT 1 FROM printers)",
                     ("Drucker 1", *[setting(con, k) for k in ("bed_x", "bed_y", "bed_z")]))
+        con.commit()
+    if text_setting(con, "printer_url"):   # bis beta.8 gab es eine Anbindung für alle: sie geht an den ersten Drucker
+        first = con.execute("SELECT id, name FROM printers ORDER BY active DESC, position, id").fetchone()
+        con.execute("UPDATE printers SET moonraker_url = ?, camera_url = ? WHERE id = ?",
+                    (text_setting(con, "printer_url"), text_setting(con, "camera_url") or None, first["id"]))
+        con.execute("UPDATE OR REPLACE settings SET key = ? WHERE key = 'secret:MOONRAKER_API_KEY'",
+                    (f"secret:MOONRAKER_API_KEY_{first['id']}",))   # verschlüsselt bleibt verschlüsselt
+        con.execute("DELETE FROM settings WHERE key IN ('printer_url', 'camera_url')")
+        if con.execute("SELECT COUNT(*) FROM printers").fetchone()[0] > 1:
+            put_setting(con, "k2_moved", first["name"])   # Hinweis in den Einstellungen, bis ein Drucker gespeichert wird
         con.commit()
     if not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'parts'").fetchone():
         # 3D-Dateien eines Auftrags. links.file/file_name/size/volume/dims fassen sie zusammen (siehe sync_parts).
@@ -580,10 +595,39 @@ def stats(con, user_id=None, months=12):
 # --- Farm: mehrere Drucker -------------------------------------------------------------------
 def printers(con, active_only=False):
     """Drucker der Werkstatt in der gewählten Reihenfolge; 0 beim Druckbereich = keine Grenze in dieser Achse."""
-    rows = con.execute("SELECT id, name, bed_x, bed_y, bed_z, active, note, image FROM printers"
+    rows = con.execute("SELECT id, name, bed_x, bed_y, bed_z, active, note, image, moonraker_url, camera_url FROM printers"
                        + (" WHERE active = 1" if active_only else "") + " ORDER BY position, id").fetchall()
-    return [{"id": r[0], "name": r[1], "bed": (r[2] or 0.0, r[3] or 0.0, r[4] or 0.0), "active": bool(r[5]), "note": r[6], "image": r[7]}
+    return [{"id": r[0], "name": r[1], "bed": (r[2] or 0.0, r[3] or 0.0, r[4] or 0.0), "active": bool(r[5]), "note": r[6], "image": r[7],
+             "url": r[8] or "", "camera": r[9] or ""}
             for r in rows]
+
+
+def k2_key(con, pid):
+    """API-Schlüssel eines Druckers: eigener (.env MOONRAKER_API_KEY_<id> oder verschlüsselt in der DB), sonst der gemeinsame aus der .env."""
+    return secret_state(con, f"MOONRAKER_API_KEY_{pid}")[0] or os.environ.get("MOONRAKER_API_KEY", "")
+
+
+def k2_printers(con):
+    """Aktive Drucker mit Moonraker-Anbindung: [{id, name, url, camera, key}]."""
+    return [dict(p, key=k2_key(con, p["id"])) for p in printers(con, True) if p["url"]]
+
+
+def k2_states(linked):
+    """Zustand je Drucker {id: status + printer=Name}. Gleichzeitig abgefragt: ein Drucker offline kostet bis zu 3 s,
+    das soll sich bei mehreren nicht addieren. Außerhalb von db() aufrufen."""
+    if not linked:
+        return {}
+    with ThreadPoolExecutor(min(len(linked), 8)) as pool:
+        states = pool.map(lambda p: moonraker.cached_status(p["url"], p["key"]), linked)
+    return {p["id"]: dict(s, printer=p["name"]) for p, s in zip(linked, states)}
+
+
+def k2_for(con, e):
+    """Drucker, an den dieser Auftrag gesendet wird: der zugeteilte, sonst der einzige angebundene; None = keiner."""
+    linked = k2_printers(con)
+    if e["printer_id"]:
+        return next((p for p in linked if p["id"] == e["printer_id"]), None)
+    return linked[0] if len(linked) == 1 else None
 
 
 def beds(con):
@@ -1430,13 +1474,12 @@ def index():
         scope = (f"COALESCE(archived, '') {'!=' if arch else '='} ''", ()) if g.admin else ("user_id = ?", (g.user["id"],))
         counts = dict(con.execute(f"SELECT status, COUNT(*) FROM links WHERE {scope[0]} GROUP BY status",
                                   scope[1]).fetchall())
-        printer_url = text_setting(con, "printer_url") if g.admin and not arch else ""
-        printer_key = secret_state(con, "MOONRAKER_API_KEY")[0] if printer_url else ""
-    machine = moonraker.cached_status(printer_url, printer_key) if printer_url else {"configured": False}
+        linked = k2_printers(con) if g.admin and not arch else []
+    machines = k2_states(linked)
     schedule_makerworld_fill()
     return render_template("list.html", entries=entries, people=people, f=f, costs=costs, counts=counts, arch=arch,
                            pays=pays, drag=drag, queued=queued, farm=farm if len(farm) > 1 else [], printer_names={p["id"]: p["name"] for p in farm},
-                           machine=machine)
+                           machines=machines)
 
 
 @app.post("/archive")
@@ -1679,11 +1722,12 @@ def entry(link_id):
             e, parts = get_entry(con, link_id), parts_of(con, link_id)
         part = pick_part(parts)
         owner = con.execute("SELECT name FROM users WHERE id = ?", (e["user_id"],)).fetchone()
-        printer_url = text_setting(con, "printer_url") if g.admin and e["status"] == "geplant" else ""
-        printer_key = secret_state(con, "MOONRAKER_API_KEY")[0] if printer_url else ""
+        target = k2_for(con, e)   # derselbe Drucker zum Senden, für die Fächer und fürs Livebild
+        sending = target if g.admin and e["status"] == "geplant" else None
         wanted = e["print_file"] or ""
-        watch_url = text_setting(con, "printer_url") if text_setting(con, "camera_url") and wanted else ""
-        watch_key = secret_state(con, "MOONRAKER_API_KEY")[0] if watch_url else ""
+        watching = target if target and target["camera"] and wanted else None
+        # geplant, aber kein passender Drucker: Hinweis, welchem angebundenen Drucker man zuteilen kann
+        k2_hint = [p["name"] for p in k2_printers(con)] if g.admin and e["status"] == "geplant" and not target else []
         comments = con.execute("SELECT c.*, u.name FROM comments c LEFT JOIN users u "
                                "ON u.id = c.user_id WHERE c.link_id = ? ORDER BY c.id", (link_id,)).fetchall()
         cost = estimate(con, e)
@@ -1703,10 +1747,11 @@ def entry(link_id):
                     friends=con.execute("SELECT id, name FROM users WHERE active = 1 ORDER BY name").fetchall()
                     if g.admin and e["user_id"] is None else [],
                     slicers=slicer_links(con, e, parts) if g.admin else [],
-                    parts=parts, part=part, comments=comments)
-    page["machine"] = moonraker.cached_status(printer_url, printer_key) if printer_url else {"configured": False}
-    page["cfs"] = creality.cached_slots(urlparse(printer_url).hostname or "") if printer_url else None
-    seen = moonraker.cached_status(watch_url, watch_key) if watch_url else {}
+                    parts=parts, part=part, comments=comments, k2_hint=k2_hint)
+    page["machine"] = dict(moonraker.cached_status(sending["url"], sending["key"]),
+                           printer=sending["name"]) if sending else {"configured": False}
+    page["cfs"] = creality.cached_slots(urlparse(sending["url"]).hostname or "") if sending else None
+    seen = moonraker.cached_status(watching["url"], watching["key"]) if watching else {}
     page["live"] = bool(seen.get("ok") and seen.get("state") in ("printing", "paused")
                         and camera.leaf(seen.get("filename")) == wanted)
     return render_template("detail.html", **page)
@@ -2105,23 +2150,24 @@ def test_ntfy():
     return settings_page("meldungen", ntfy_ok=not fail, ntfy_err=fail), 502 if fail else 200
 
 
-def store_printer():
-    """Adresse und optionalen API-Schlüssel speichern. Leerer Schlüssel bleibt, „Entfernen“ löscht ihn."""
+def store_printer(pid):
+    """Moonraker-Anbindung eines Druckers speichern. Leerer Schlüssel bleibt, „Entfernen“ löscht ihn. → (adresse, schlüssel)"""
     url = request.form.get("printer_url", "").strip()[:300]
     if url and not moonraker.base_url(url):
         abort(400, _("Das sieht nicht wie eine Drucker-Adresse aus, z. B. http://192.168.1.50:4408."))
-    cam = request.form.get("camera_url", "").strip()[:300] if "camera_url" in request.form else None
+    cam = request.form.get("camera_url", "").strip()[:300]
     if cam and not camera.frame_url(cam):
         abort(400, _("Das sieht nicht wie eine Kamera-Adresse aus, z. B. http://192.168.1.5:1984/api/frame.jpeg?src=k2."))
     with db() as con:
-        put_setting(con, "printer_url", moonraker.base_url(url) if url else "")
-        if cam is not None:
-            put_setting(con, "camera_url", camera.frame_url(cam) if cam else "")
+        if not con.execute("UPDATE printers SET moonraker_url = ?, camera_url = ? WHERE id = ?",
+                           (moonraker.base_url(url) if url else None, camera.frame_url(cam) if cam else None, pid)).rowcount:
+            abort(404)
         if request.form.get("clear_printer_key"):
-            put_secret(con, "MOONRAKER_API_KEY", "")
+            put_secret(con, f"MOONRAKER_API_KEY_{pid}", "")
         elif key := request.form.get("printer_key", "").strip()[:300]:
-            put_secret(con, "MOONRAKER_API_KEY", key)
-        stored = text_setting(con, "printer_url"), secret_state(con, "MOONRAKER_API_KEY")[0]
+            put_secret(con, f"MOONRAKER_API_KEY_{pid}", key)
+        put_setting(con, "k2_moved", "")   # der Hinweis nach dem Update hat seinen Zweck erfüllt
+        stored = moonraker.base_url(url) if url else "", k2_key(con, pid)
     moonraker.forget()
     return stored
 
@@ -2136,43 +2182,44 @@ def printer_fail(err):
     return _("Der Drucker hat die Anfrage abgelehnt: {msg}.", msg=err.detail or _("unbekannt"))
 
 
-@app.post("/settings/printer")
-def save_k2_printer():
-    store_printer()
-    return redirect(url_for("settings", tab="drucker") + "#drucker-k2")
+@app.post("/settings/printers/<int:pid>/k2")
+def save_k2_printer(pid):
+    store_printer(pid)
+    return redirect(url_for("settings", tab="drucker") + f"#k2-{pid}")
 
 
-@app.post("/settings/printer/test")
-def test_printer():
-    """Adresse speichern und sofort prüfen, ob Moonraker antwortet."""
-    url, key = store_printer()
+@app.post("/settings/printers/<int:pid>/k2/test")
+def test_printer(pid):
+    """Anbindung speichern und sofort prüfen, ob Moonraker antwortet."""
+    url, key = store_printer(pid)
     base = moonraker.base_url(url)
     if not base:
         abort(400, _("Das sieht nicht wie eine Drucker-Adresse aus, z. B. http://192.168.1.50:4408."))
     try:
         info = moonraker.check(base, key)
     except moonraker.PrinterError as err:
-        return settings_page("drucker", printer_err=printer_fail(err)), 502
+        return settings_page("drucker", k2_pid=pid, printer_err=printer_fail(err)), 502
     if info["klippy"] not in ("", "ready"):
-        return settings_page("drucker", printer_err=_(
+        return settings_page("drucker", k2_pid=pid, printer_err=_(
             "Moonraker antwortet, Klipper ist nicht bereit: {state}.", state=info["klippy"])), 502
-    return settings_page("drucker", printer_ok=True, printer_version=info["version"] or "–")
+    return settings_page("drucker", k2_pid=pid, printer_ok=True, printer_version=info["version"] or "–")
 
 
 @app.post("/entry/<int:link_id>/print")
 def start_print(link_id):
-    """Geslictes G-code an den K2 schicken. Der Auftragsstatus bleibt unverändert."""
+    """Geslictes G-code an den zuständigen Drucker schicken (siehe k2_for). Der Auftragsstatus bleibt unverändert."""
     f = request.files.get("gcode")
     name = moonraker.gcode_name(link_id, f.filename if f else "")
     if not f or not name:
         abort(400, _("Nur .gcode-Dateien bis 100 MB."))
     with db() as con:
-        if get_entry(con, link_id)["status"] != "geplant":
+        e = get_entry(con, link_id)
+        if e["status"] != "geplant":
             abort(400, _("Erst annehmen, dann an den Drucker senden."))
-        url, key = text_setting(con, "printer_url"), secret_state(con, "MOONRAKER_API_KEY")[0]
-    base = moonraker.base_url(url)
-    if not base:
-        abort(400, _("Trag zuerst die Adresse des Druckers unter Einstellungen ein."))
+        target = k2_for(con, e)
+    if not target:
+        abort(400, _("Teil den Auftrag zuerst einem Drucker mit Moonraker-Anbindung zu (Einstellungen → Drucker)."))
+    base, key = moonraker.base_url(target["url"]), target["key"]
     # Die Datei bleibt auf der Platte (nicht in /tmp, das ist im Container Arbeitsspeicher) und wird nur
     # zeilenweise bzw. in Stücken gelesen: der Container hat 512 MB, ein G-code bis 100 MB (vorher bis über 400 MB belegt).
     path = os.path.join(os.path.dirname(DB), "spool-" + secrets.token_hex(8) + ".gcode")
@@ -2183,14 +2230,15 @@ def start_print(link_id):
             abort(400, _("Nur .gcode-Dateien bis 100 MB."))
         with open(path, "rb") as fh:
             tools = creality.filaments(fh)
-        return send_print(link_id, base, key, name, path, tools)
+        return send_print(link_id, base, key, name, path, tools, target["id"])
     finally:
         if os.path.exists(path):
             os.remove(path)
 
 
-def send_print(link_id, base, key, name, path, tools):
-    """CFS-Fächer prüfen, die Datei unter path hochladen und mit der Fachwahl starten."""
+def send_print(link_id, base, key, name, path, tools, pid):
+    """CFS-Fächer prüfen, die Datei unter path hochladen und mit der Fachwahl starten.
+    Ein noch nicht zugeteilter Auftrag gehört danach dem Drucker pid, damit Livebild und Zeitraffer ihn finden."""
     chosen = {tool["extruder"]: (request.form.get(f"slot-{tool['extruder']}") or "").strip() for tool in tools}
     if any(not slot for slot in chosen.values()):
         abort(400, _("Wähl für jede Farbe ein CFS-Fach."))
@@ -2221,8 +2269,8 @@ def send_print(link_id, base, key, name, path, tools):
         abort(400, _("Die Datei liegt auf dem Drucker, der Start mit dem Fach ist fehlgeschlagen: {msg}.",
                      msg=err.detail or _("unbekannt")))
     with db() as con:
-        con.execute("UPDATE links SET print_file = ?, print_slots = ? WHERE id = ?",
-                    (name, slot_text(chosen), link_id))
+        con.execute("UPDATE links SET print_file = ?, print_slots = ?, printer_id = COALESCE(printer_id, ?) WHERE id = ?",
+                    (name, slot_text(chosen), pid, link_id))
     return redirect(url_for("entry", link_id=link_id, druck="gestartet"))
 
 
@@ -2268,15 +2316,20 @@ CAPTURE_MAX = 40     # 40 × 15 s = 10 Minuten nach „fertig“; danach kommt k
 
 
 def capture_due():
-    """Standbild und Zeitraffer speichern, wenn der Drucker den gesendeten Job als fertig meldet. Der Status bleibt.
-    Erst die Datenbank fragen: nur Aufträge aus der App, nur was noch fehlt, und höchstens CAPTURE_MAX Versuche.
-    Sonst würde der Zeitraffer (bis 100 MB) alle 15 s neu geladen, solange der Drucker „fertig“ meldet."""
+    """Standbild und Zeitraffer speichern, wenn ein angebundener Drucker den gesendeten Job als fertig meldet.
+    Der Status bleibt. Die Drucker kommen nacheinander dran; einer, der hakt, hält die anderen nicht auf."""
     with db() as con:
-        url = text_setting(con, "camera_url")
-        printer = text_setting(con, "printer_url")
-        key = secret_state(con, "MOONRAKER_API_KEY")[0] if printer else ""
-    if not printer:
-        return
+        linked = k2_printers(con)
+    for p in linked:
+        try:
+            _capture_from(p["camera"], p["url"], p["key"])
+        except Exception:
+            app.logger.exception("Kamera/Zeitraffer von %s fehlgeschlagen", p["name"])
+
+
+def _capture_from(url, printer, key):
+    """Erst die Datenbank fragen: nur Aufträge aus der App, nur was noch fehlt, und höchstens CAPTURE_MAX Versuche.
+    Sonst würde der Zeitraffer (bis 100 MB) alle 15 s neu geladen, solange der Drucker „fertig“ meldet."""
     seen = moonraker.cached_status(printer, key)
     name = camera.leaf(seen.get("filename"))
     if not seen.get("ok") or seen.get("state") != "complete" or not name:
@@ -2316,11 +2369,10 @@ def order_camera(link_id):
     """Aktuelles Kamerabild, nur solange der Drucker die Datei dieses Auftrags druckt oder pausiert."""
     with db() as con:
         e = get_entry(con, link_id)
-        url = text_setting(con, "camera_url")
-        printer = text_setting(con, "printer_url")
-        key = secret_state(con, "MOONRAKER_API_KEY")[0] if printer else ""
+        target = k2_for(con, e)
+        url = target["camera"] if target else ""
         wanted = e["print_file"] or ""
-    seen = moonraker.cached_status(printer, key) if printer else {}
+    seen = moonraker.cached_status(target["url"], target["key"]) if url else {}
     if (not url or not wanted or not seen.get("ok") or seen.get("state") not in ("printing", "paused")
             or camera.leaf(seen.get("filename")) != wanted):
         abort(404)
@@ -2831,9 +2883,11 @@ def settings_page(tab, **extra):
                                datenschutz=text_setting(con, "datenschutz"),
                                ntfy_url=text_setting(con, "ntfy_url"), ntfy_mute=text_setting(con, "ntfy_mute"),
                                ntfy_token=secret_state(con, "NTFY_TOKEN")[1],
-                               printer_url=text_setting(con, "printer_url"), makerworld_api=text_setting(con, "makerworld_api"),
-                               camera_url=text_setting(con, "camera_url"),
-                               printer_key=secret_state(con, "MOONRAKER_API_KEY")[1],
+                               makerworld_api=text_setting(con, "makerworld_api"),
+                               k2_keys={pid: secret_state(con, f"MOONRAKER_API_KEY_{pid}")[1]
+                                        for pid, in con.execute("SELECT id FROM printers")},
+                               k2_shared_key=bool(os.environ.get("MOONRAKER_API_KEY")),   # gilt, wo kein eigener gesetzt ist
+                               k2_moved=text_setting(con, "k2_moved"),
                                bambuddy_url=text_setting(con, "bambuddy_url"),
                                spoolman_url=text_setting(con, "spoolman_url"),
                                empty_colors={f"c:{r[0]}" for r in con.execute("SELECT id FROM colors WHERE empty")},
@@ -3417,6 +3471,8 @@ def delete_printer(pid):
             abort(400, _("Dem Drucker sind noch Aufträge zugeordnet."))
         row = con.execute("SELECT image FROM printers WHERE id = ?", (pid,)).fetchone()
         con.execute("DELETE FROM printers WHERE id = ?", (pid,))
+        # SQLite vergibt die Nummer neu: ein später angelegter Drucker darf den Schlüssel nicht erben
+        con.execute("DELETE FROM settings WHERE key = ?", (f"secret:MOONRAKER_API_KEY_{pid}",))
         if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
             abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))
         if row and row[0] and os.path.exists(os.path.join(IMAGES, row[0])):   # erst, wenn das Löschen feststeht

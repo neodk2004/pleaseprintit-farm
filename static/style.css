@@ -709,6 +709,10 @@ body:has(.dock.keep){padding-bottom:13rem}
 .zone small{font-weight:400;font-size:.8rem;color:var(--ink-2)}
 .zone .count{display:inline-block;min-width:1.5em;border-radius:99px;background:var(--surface-2);font:600 .8rem var(--font-mono)}
 .zone .printer-pic{pointer-events:none}
+details.k2[open]{padding-bottom:var(--s4);margin-bottom:var(--s4);border-bottom:1px solid var(--line)}
+.k2-state{font:500 .75rem var(--font-mono);color:var(--gedruckt)}
+.k2-state[data-state=printing],.k2-state[data-state=paused]{color:var(--geplant)}
+.k2-state[data-state=offline],.k2-state[data-state=error]{color:var(--abgelehnt)}
 .dragging .zone.ok{border-style:dashed;border-color:var(--signal)}
 .dragging .zone.no{opacity:.35;filter:grayscale(1)}
 .dragging .zone.no small{font-size:0}

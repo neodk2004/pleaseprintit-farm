@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, badge, nr, filament_chip, thumb, grams, printer, printer_state with context %}
+{% from "_macros.html" import icon, badge, nr, filament_chip, thumb, grams, printer, printer_state, printer_short with context %}
 {% block body %}
 <div class="pagehead rise">
   <div><p class="eyebrow">{{ _('Werkstatt · Archiv') if arch else _('Werkstatt · Warteschlange') if g.admin else _('Hallo {name}', name=g.user.name) }}</p>
     <h1>{{ _('Archiv') if arch else _('Aufträge') if g.admin else _('Meine Aufträge') }}<span class="count">{{ '%02d'|format(entries|length) }}</span></h1></div>
   <a class="btn btn-primary" href="{{ url_for('new') }}">{{ icon('plus') }}{{ _('Neuer Auftrag') }}</a>
 </div>
-{% if g.admin and not arch %}{{ printer_state(machine) }}{% endif %}
+{% if g.admin and not arch %}{% for m in machines.values() %}{{ printer_state(m) }}{% endfor %}{% endif %}
 
 {% set total = counts.values()|sum %}
 {% if total %}
@@ -50,7 +50,7 @@
   data-busy="{{ _('wird zugewiesen …') }}" data-done="✓ {{ _('zugewiesen') }}" data-failed="{{ _('Zuweisen fehlgeschlagen') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
   {% for p in farm if p.active %}<div class="zone" data-id="{{ p.id }}" data-name="{{ p.name }}">
-    {% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="">{% endif %}<span>{{ p.name }} <span class="count">{{ queued.get(p.id, 0) }}</span></span>
+    {% if p.image %}<img class="printer-pic" src="{{ url_for('printer_image', name=p.image) }}" alt="">{% endif %}<span>{{ p.name }} <span class="count">{{ queued.get(p.id, 0) }}</span></span>{{ printer_short(machines.get(p.id)) }}
     <small data-no="{{ _('passt nicht') }}">{{ _('hier ablegen') }}</small><span class="proc" aria-live="polite"><b></b></span></div>{% endfor %}
   <div class="zone" data-id="" data-name=""><span>{{ _('Nicht zugewiesen') }}</span><small>{{ _('hier ablegen') }}</small><span class="proc" aria-live="polite"><b></b></span></div>
 </form>

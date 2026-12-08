@@ -77,10 +77,19 @@
     {%- if low_stock %}<small class="chip-stock-label">{{ _('Niedriger Bestand') }}</small>{% endif %}</span></label>{% endfor %}
 </div></div>{% endfor %}{% endmacro %}
 
-{# Zustand des angebundenen Druckers; configured=false blendet die Zeile aus #}
+{# Zustand eines angebundenen Druckers; configured=false blendet die Zeile aus. machine.printer = Name (Farm) #}
 {% macro printer_state(machine) %}{% if machine and machine.configured %}<p class="queue-place">{{ icon('ruler') }}
+  {%- if machine.printer %} <b>{{ machine.printer }}:</b>{% endif %}
   {%- if not machine.ok %} {{ _('Drucker nicht erreichbar.') }}
   {%- elif machine.state == 'printing' %}{% if machine.percent is not none %} {{ _('Drucker druckt {name}, {percent} %.', name=machine.filename or '–', percent=machine.percent) }}{% else %} {{ _('Drucker druckt {name}.', name=machine.filename or '–') }}{% endif %}
   {%- elif machine.state == 'paused' %} {{ _('Drucker pausiert: {name}.', name=machine.filename or '–') }}
   {%- elif machine.state == 'error' %} {{ _('Drucker meldet einen Fehler.') }}
   {%- else %} {{ _('Drucker bereit.') }}{% endif %}</p>{% endif %}{% endmacro %}
+
+{# Kurzform für das Drucker-Dock (Farm) #}
+{% macro printer_short(machine) %}{% if machine and machine.configured %}<span class="k2-state" data-state="{{ machine.state if machine.ok else 'offline' }}">
+  {%- if not machine.ok %}{{ _('offline') }}
+  {%- elif machine.state == 'printing' %}{{ _('druckt') }}{% if machine.percent is not none %} {{ machine.percent }} %{% endif %}
+  {%- elif machine.state == 'paused' %}{{ _('pausiert') }}
+  {%- elif machine.state == 'error' %}{{ _('Fehler') }}
+  {%- else %}{{ _('frei') }}{% endif %}</span>{% endif %}{% endmacro %}

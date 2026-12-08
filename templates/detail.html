@@ -195,6 +195,13 @@
     </form>
     {% endif %}
 
+    {% if k2_hint %}
+    <section class="card" id="drucker" style="margin-top:var(--s4)">
+      <h3>{{ icon('upload') }} {{ _('An den Drucker senden') }}</h3>
+      <p class="hint">{{ _('Teil den Auftrag einem Drucker mit Moonraker-Anbindung zu, dann kannst du ihn von hier aus senden: {names}.', names=k2_hint|join(', ')) }}</p>
+    </section>
+    {% endif %}
+
     {% if g.admin and e.status == 'geplant' and machine.configured %}
     <section class="card" id="drucker" style="margin-top:var(--s4)">
       <h3>{{ icon('upload') }} {{ _('An den Drucker senden') }}</h3>

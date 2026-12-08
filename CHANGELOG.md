@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.0-beta.9] – 2026-12-08
+
+Based on PleasePrintit 1.14.2.
+
+### Changed
+- Moonraker per printer: each printer in Settings → Printers has its own optional connection (address, go2rtc camera, API key). Sending G-code, CFS slots, the live picture, still picture and timelapse all use the printer the request is assigned to. With a single connected printer, unassigned requests go to it and are assigned on sending, so nothing changes for one K2.
+- The queue shows the state of every connected printer, and the printer dock shows it per printer (printing with progress, idle, paused, error, offline). Printers are queried in parallel, so one offline printer does not slow down the page.
+- A planned request that is not assigned to a connected printer shows which printers it can be assigned to instead of the send form.
+- `MOONRAKER_API_KEY` in `.env` now applies to every printer without its own key; `MOONRAKER_API_KEY_<id>` sets one for a single printer.
+
+### Upgrade
+- The existing connection from 0.1.0-beta.8 (address, camera and the encrypted key) moves to the first active printer. With more than one printer, Settings shows a notice until you save a connection.
+
 ## [0.1.0-beta.8] – 2026-12-08
 
 Based on PleasePrintit 1.14.2. Versions 0.1.0-beta.6 and 0.1.0-beta.7 were not released separately; everything is in this release.
