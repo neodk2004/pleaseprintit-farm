@@ -63,6 +63,30 @@ P.fetch = real
 P.fetch = lambda *a, **k: (_ for _ in ()).throw(AssertionError("MakerWorld darf nicht abgerufen werden"))
 for u in ("https://makerworld.com/en/models/1", "https://www.makerworld.com/de/models/2"):
     assert P.preview(u) == {"title": None, "site": None, "image": None, "error": None}
+# Versuch (PR #28), nur mit creds["makerworld"]: Modell-ID aus der URL, Titel und Bild aus der Schnittstelle; die Webseite selbst nie
+assert P.makerworld("https://example.com/models/1") is None
+assert P.makerworld("https://makerworld.com/en/collections/5") is None
+seen.clear()
+def fake_m(url, limit, body=None, extra=None):
+    seen.append(url)
+    if "design-service" in url:
+        return url, "application/json", b'{"title":" Parkticket ","titleTranslated":"","coverUrl":"https://makerworld.bblmw.com/a.jpg"}'
+    return url, "image/jpeg", b"\xff\xd8\xff\xe0" + b"\0" * 20
+P.fetch = fake_m
+r = P.makerworld("https://makerworld.com/models/2562044?appSharePlatform=copy")
+assert r == {"title": "Parkticket", "site": "MakerWorld", "image_url": "https://makerworld.bblmw.com/a.jpg"}, r
+assert seen == [P.MAKERWORLD_API + "2562044"], seen
+assert P.makerworld("https://www.makerworld.com/de/models/2562044-park-ticket")["title"] == "Parkticket"
+assert P.makerworld("https://makerworld.com.cn/zh/models/9")["title"] == "Parkticket"
+out = P.preview("https://makerworld.com/de/models/42-clip", {"makerworld": True})
+assert out["title"] == "Parkticket" and out["site"] == "MakerWorld" and out["error"] is None, out
+assert out["image"][1] == "jpg" and all("makerworld.com/" not in u for u in seen), seen
+def api_down(url, limit, body=None, extra=None):
+    seen.append(url)
+    raise P.Blocked("HTTP 403")
+seen.clear(); P.fetch = api_down
+out = P.preview("https://makerworld.com/de/models/42-clip", {"makerworld": True})
+assert out["title"] is None and seen == [P.MAKERWORLD_API + "42"], "Schnittstelle weg: Webseite trotzdem nicht abrufen"
 P.fetch = real
 # Verkleinern: großes PNG → WebP mit höchstens 800 px; kaputte Daten → None (Original bleibt)
 import io

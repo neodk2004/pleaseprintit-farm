@@ -26,7 +26,7 @@ async function assign(row, zone) {
   const url = dock.dataset.url.replace('/0/', `/${row.dataset.id}/`);
   // 204 = gespeichert; alles andere (abgemeldet, passt nicht, kein Netz) ist ein Fehler
   const [ok] = await Promise.all([
-    fetch(url, { method: 'POST', body: data, headers: { 'X-Fetch': '1' }, redirect: 'manual' })
+    fetch(url, { method: 'POST', body: data, headers: { 'X-Fetch': '1', 'X-CSRF': document.querySelector('meta[name=csrf]')?.content || '' }, redirect: 'manual' })
       .then((r) => r.status === 204, () => false),
     wait(1400),
   ]);

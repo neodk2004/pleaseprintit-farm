@@ -341,8 +341,39 @@ T = {
     "Volumen": ("Volume", "Volume"),
     "Gewicht": ("Weight", "Poids"),
     "(gesamt)": ("(total)", "(total)"),
-    "Materialkosten (Schätzung)": ("Material cost (estimate)", "Coût du matériau (estimation)"),
-    "grob aus dem Modellvolumen": ("rough, from the model volume", "approximatif, d’après le volume"),
+    "Kosten (Schätzung)": ("Cost (estimate)", "Coût (estimation)"),
+    "Nur Material": ("Materials only", "Matériaux uniquement"),
+    "Gesamtkosten": ("Full", "Coût complet"),
+    "Anzeige im Auftrag": ("Order display", "Affichage dans la demande"),
+    "Preisberechnung": ("Price calculation", "Calcul du prix"),
+    "Einfach": ("Simple", "Simple"),
+    "Erweitert": ("Advanced", "Avancé"),
+    "Einfach rechnet den pauschalen Werkstattaufschlag auf die Materialkosten. Erweitert berechnet die einzelnen Kosten für die Schätzung.":
+        ("Simple adds the workshop surcharge to materials. Advanced estimates each cost separately.",
+         "Le mode simple ajoute la majoration de l’atelier aux matériaux. Le mode avancé estime chaque coût séparément."),
+    "Filamentaufschlag": ("Filament surcharge", "Majoration du filament"),
+    "Strom": ("Electricity", "Électricité"),
+    "Arbeit": ("Labor", "Main-d’œuvre"),
+    "Anteil der Filament- und Arbeitskosten": ("Share of filament and labor costs", "Part des coûts de filament et de main-d’œuvre"),
+    "Zeit": ("Time", "Durée"),
+    "Mittlere Druckerleistung": ("Average printer power", "Puissance moyenne de l’imprimante"),
+    "Strompreis": ("Electricity rate", "Tarif de l’électricité"),
+    "Arbeitsanteil an der Druckzeit": ("Labor share of print time", "Part de travail dans le temps d’impression"),
+    "Stundensatz": ("Labor rate", "Tarif horaire"),
+    "Maschine und Wartung": ("Machine & upkeep", "Machine et entretien"),
+    "Mittlere Druckrate": ("Average print rate", "Cadence d’impression moyenne"),
+    "Rechne aus einem typischen Slicer-Auftrag Filament in Gramm geteilt durch Druckstunden. Die Druckzeit kann pro Auftrag überschrieben werden.":
+        ("For a typical sliced job, divide filament grams by print hours. You can override the time on any order.",
+         "Pour un travail type, divise les grammes de filament par les heures d’impression. Tu peux modifier la durée de chaque demande."),
+    "Druckzeit (Schätzung)": ("Print time (estimate)", "Temps d’impression (estimation)"),
+    "Für die Gesamtkosten fehlt noch die Druckzeit.": ("The full estimate needs a print time.", "Le coût complet nécessite un temps d’impression."),
+    "Druckzeit überschreiben (h:mm)": ("Override print time (h:mm)", "Modifier le temps d’impression (h:mm)"),
+    "Zeit für den gesamten Auftrag. Leer verwendet die mittlere Druckrate.":
+        ("Use the total time for the order. Leave blank to use the average print rate.",
+         "Indique la durée totale de la demande. Laisse vide pour utiliser la cadence moyenne."),
+    "Bitte die Druckzeit als Stunden und Minuten eingeben, z. B. 2:30.":
+        ("Enter the print time as hours and minutes, for example 2:30.",
+         "Indique le temps d’impression en heures et minutes, par exemple 2:30."),
     "Für einen Preis trag in den Einstellungen den Preis pro kg ein.":
         ("For a price, enter the price per kg in the settings.",
          "Pour obtenir un prix, saisis le prix au kg dans les réglages."),
@@ -383,7 +414,20 @@ T = {
     "Neues Bild": ("New image", "Nouvelle image"),
     "(JPG, PNG, GIF oder WebP, bis 5 MB)": ("(JPG, PNG, GIF or WebP, up to 5 MB)", "(JPG, PNG, GIF ou WebP, jusqu’à 5 Mo)"),
     "Bild ersetzen": ("Replace image", "Remplacer l’image"),
+    "Auftrag ändern": ("Edit request", "Modifier la demande"),
+    "Auftrag löschen": ("Delete request", "Supprimer la demande"),
+    "Geht, solange die Werkstatt den Auftrag nicht eingeplant hat. Sie bekommt eine Meldung.": ("Possible until the workshop has scheduled the request. The workshop gets notified.", "Possible tant que l'atelier n'a pas planifié la demande. L'atelier est averti."),
+    "Änderungen speichern": ("Save changes", "Enregistrer les modifications"),
+    "Der Auftrag und seine Dateien werden endgültig gelöscht. Die Werkstatt bekommt eine Meldung.": ("The request and its files will be deleted for good. The workshop gets notified.", "La demande et ses fichiers seront supprimés définitivement. L'atelier est averti."),
+    "Endgültig löschen": ("Delete for good", "Supprimer définitivement"),
+    "Die Werkstatt hat schon einen Preis genannt. Bitte schreib ihr einen Kommentar.": ("The workshop has already named a price. Please leave it a comment.", "L’atelier a déjà indiqué un prix. Écris-lui un commentaire."),
+    "Der Auftrag ist schon eingeplant und lässt sich nicht mehr ändern.": ("The request is already scheduled and can no longer be changed.", "La demande est déjà planifiée et ne peut plus être modifiée."),
+    "Der Auftrag ist schon eingeplant und lässt sich nicht mehr löschen.": ("The request is already scheduled and can no longer be deleted.", "La demande est déjà planifiée et ne peut plus être supprimée."),
+    "Der Auftrag ist schon bezahlt. Bitte schreib der Werkstatt einen Kommentar.": ("The request is already paid. Please leave the workshop a comment.", "La demande est déjà payée. Écris un commentaire à l'atelier."),
+    "{name} hat einen Auftrag geändert": ("{name} changed a request", "{name} a modifié une demande"),
+    "{name} hat einen Auftrag gelöscht": ("{name} deleted a request", "{name} a supprimé une demande"),
     "Titel ändern": ("Change title", "Modifier le titre"),
+    "Die Seite ist veraltet. Bitte neu laden und noch einmal versuchen.": ("This page is out of date. Please reload and try again.", "Cette page est périmée. Veuillez la recharger et réessayer."),
     "Bitte einen Titel eingeben.": ("Please enter a title.", "Veuillez saisir un titre."),
     "(JPG, PNG, GIF oder WebP, bis 5 MB; oder mit Strg+V einfügen)": ("(JPG, PNG, GIF or WebP, up to 5 MB; or paste with Ctrl+V)", "(JPG, PNG, GIF ou WebP, jusqu’à 5 Mo ; ou coller avec Ctrl+V)"),
     "(optional, JPG, PNG, GIF oder WebP bis 5 MB; oder mit Strg+V einfügen)": ("(optional, JPG, PNG, GIF or WebP up to 5 MB; or paste with Ctrl+V)", "(facultatif, JPG, PNG, GIF ou WebP jusqu’à 5 Mo ; ou coller avec Ctrl+V)"),
@@ -453,6 +497,86 @@ T = {
         ("Weight = model volume × density × material share. A print isn’t solid: walls + infill usually come to 30–60 % of a solid body. Compare with your slicer now and then and adjust.",
          "Poids = volume du modèle × densité × part de matériau. Une impression n’est pas pleine : parois + remplissage font en général 30 à 60 % d’un volume plein. Compare de temps en temps avec ton slicer et ajuste."),
     "Materialanteil": ("Material share", "Part de matériau"),
+    "MakerWorld: Titel und Bild über die Modell-Schnittstelle holen (Versuch)":
+        ("MakerWorld: fetch title and image through the model API (experimental)",
+         "MakerWorld : récupérer titre et image via l’API des modèles (essai)"),
+    "Inoffizielle Schnittstelle. Die Nutzungsbedingungen von MakerWorld erlauben den automatischen Abruf nicht; du entscheidest selbst. Aus: Freunde geben Titel und Bild selbst an.":
+        ("Unofficial API. MakerWorld’s terms of service do not allow automated fetching; the choice is yours. Off: friends enter title and image themselves.",
+         "API non officielle. Les conditions d’utilisation de MakerWorld n’autorisent pas la récupération automatique ; à toi de décider. Désactivé : les amis indiquent eux-mêmes titre et image."),
+    "Preis pro kg": ("Price per kg", "Prix au kg"),
+    "höchster Spulenpreis": ("highest spool price", "prix de bobine le plus élevé"),
+    "Durchschnitt der Spulen": ("average of the spools", "moyenne des bobines"),
+    "niedrigster Spulenpreis": ("lowest spool price", "prix de bobine le plus bas"),
+    "nicht übernehmen": ("don’t take over", "ne pas reprendre"),
+    "auch sinkende Preise übernehmen": ("also take over lower prices", "reprendre aussi les baisses de prix"),
+    "Creality K2 (Moonraker)": ("Creality K2 (Moonraker)", "Creality K2 (Moonraker)"),
+    "Adresse des Druckers im LAN, z. B. http://192.168.1.50:4408. Port 4408 ist die Oberfläche des K2 und leitet an Moonraker weiter. Geslictes G-code schickst du vom Auftrag aus an den Drucker. Der API-Schlüssel ist optional, wird verschlüsselt gespeichert und nie wieder angezeigt.":
+        ("Printer address on your LAN, e.g. http://192.168.1.50:4408. Port 4408 is the K2’s web UI and forwards to Moonraker. You send sliced G-code to the printer from the request. The API key is optional, stored encrypted, and never shown again.",
+         "Adresse de l’imprimante sur le réseau local, p. ex. http://192.168.1.50:4408. Le port 4408 est l’interface du K2 et transmet à Moonraker. Tu envoies le G-code tranché à l’imprimante depuis la demande. La clé API est facultative, chiffrée, et n’est plus jamais affichée."),
+    "Adresse des Druckers": ("Printer address", "Adresse de l’imprimante"),
+    "Adresse der Kamera": ("Camera address", "Adresse de la caméra"),
+    "JPEG von go2rtc, aus dem Container erreichbar. Leer = keine Bilder. go2rtc richtest du selbst ein.":
+        ("JPEG from go2rtc, reachable from the container. Empty = no pictures. You set up go2rtc yourself.",
+         "JPEG de go2rtc, joignable depuis le conteneur. Vide = pas d’images. Tu installes go2rtc toi-même."),
+    "Das sieht nicht wie eine Kamera-Adresse aus, z. B. http://192.168.1.5:1984/api/frame.jpeg?src=k2.":
+        ("That doesn’t look like a camera address, e.g. http://192.168.1.5:1984/api/frame.jpeg?src=k2.",
+         "Ça ne ressemble pas à une adresse de caméra, p. ex. http://192.168.1.5:1984/api/frame.jpeg?src=k2."),
+    "Livebild vom Drucker": ("Live view from the printer", "Image en direct de l’imprimante"),
+    "Zeitraffer": ("Timelapse", "Accéléré"),
+    "API-Schlüssel (optional)": ("API key (optional)", "Clé API (facultative)"),
+    "Verbindung prüfen": ("Check connection", "Vérifier la connexion"),
+    "Erreichbar, Moonraker {version}.": ("Reachable, Moonraker {version}.", "Joignable, Moonraker {version}."),
+    "Das sieht nicht wie eine Drucker-Adresse aus, z. B. http://192.168.1.50:4408.":
+        ("That doesn’t look like a printer address, e.g. http://192.168.1.50:4408.",
+         "Ça ne ressemble pas à une adresse d’imprimante, p. ex. http://192.168.1.50:4408."),
+    "Der Drucker ist nicht erreichbar.": ("The printer is not reachable.", "L’imprimante n’est pas joignable."),
+    "Moonraker antwortet nicht verständlich.": ("Moonraker’s answer was not understandable.", "La réponse de Moonraker n’est pas compréhensible."),
+    "Der Drucker druckt schon ({name}).": ("The printer is already printing ({name}).", "L’imprimante imprime déjà ({name})."),
+    "Der Drucker hat die Anfrage abgelehnt: {msg}.": ("The printer rejected the request: {msg}.", "L’imprimante a refusé la demande : {msg}."),
+    "unbekannt": ("unknown", "inconnu"),
+    "Moonraker antwortet, Klipper ist nicht bereit: {state}.":
+        ("Moonraker answers, Klipper is not ready: {state}.", "Moonraker répond, Klipper n’est pas prêt : {state}."),
+    "Nur .gcode-Dateien bis 100 MB.": ("Only .gcode files up to 100 MB.", "Uniquement des fichiers .gcode jusqu’à 100 Mo."),
+    "Erst annehmen, dann an den Drucker senden.":
+        ("Accept the request before sending it to the printer.", "Accepte la demande avant de l’envoyer à l’imprimante."),
+    "Trag zuerst die Adresse des Druckers unter Einstellungen ein.":
+        ("Enter the printer address in Settings first.", "Indique d’abord l’adresse de l’imprimante dans les réglages."),
+    "Der Drucker hat den Start abgelehnt: {msg}.": ("The printer refused to start: {msg}.", "L’imprimante a refusé de démarrer : {msg}."),
+    "An den Drucker senden": ("Send to the printer", "Envoyer à l’imprimante"),
+    "Druck gestartet.": ("Print started.", "Impression démarrée."),
+    "G-code aus Creality Print (.gcode, bis 100 MB). Das CFS-Fach gilt nur für diesen Druck. Der Auftrag bleibt auf „geplant“, bis du ihn als gedruckt markierst.":
+        ("G-code from Creality Print (.gcode, up to 100 MB). The CFS slot applies to this print only. The request stays “planned” until you mark it printed.",
+         "G-code de Creality Print (.gcode, 100 Mo maximum). Le logement du CFS ne vaut que pour cette impression. La demande reste « planifiée » jusqu’à ce que tu la marques imprimée."),
+    "Fach": ("Slot", "Logement"),
+    "Werkzeug {n}": ("Tool {n}", "Outil {n}"),
+    "im G-code: {type}": ("in the G-code: {type}", "dans le G-code : {type}"),
+    "Spulenhalter": ("Spool holder", "Porte-bobine"),
+    "Fach im CFS. Die Zuordnung gilt nur für diesen Druck.":
+        ("CFS slot. The mapping applies to this print only.",
+         "Logement du CFS. L’association ne vaut que pour cette impression."),
+    "Die CFS-Fächer sind gerade nicht abrufbar. Ohne Fach startet der Druck nicht.":
+        ("The CFS slots can’t be read right now. Without a slot the print does not start.",
+         "Les logements du CFS ne sont pas lisibles pour le moment. Sans logement, l’impression ne démarre pas."),
+    "Wähl für jede Farbe ein CFS-Fach.":
+        ("Choose a CFS slot for every colour.", "Choisis un logement du CFS pour chaque couleur."),
+    "Entweder alle Farben aus dem CFS oder alle vom Spulenhalter.":
+        ("Either every colour from the CFS, or all of them from the spool holder.",
+         "Soit toutes les couleurs depuis le CFS, soit toutes depuis le porte-bobine."),
+    "Dieses CFS-Fach gibt es gerade nicht: {slot}.":
+        ("This CFS slot is not available right now: {slot}.",
+         "Ce logement du CFS n’est pas disponible pour le moment : {slot}."),
+    "Die CFS-Fächer sind nicht abrufbar.":
+        ("The CFS slots can’t be read.", "Les logements du CFS ne sont pas lisibles."),
+    "Die Datei liegt auf dem Drucker, der Start mit dem Fach ist fehlgeschlagen: {msg}.":
+        ("The file is on the printer, but starting with the slot failed: {msg}.",
+         "Le fichier est sur l’imprimante, mais le démarrage avec le logement a échoué : {msg}."),
+    "G-code-Datei": ("G-code file", "Fichier G-code"),
+    "Drucker nicht erreichbar.": ("Printer not reachable.", "Imprimante injoignable."),
+    "Drucker druckt {name}, {percent} %.": ("Printer is printing {name}, {percent} %.", "L’imprimante imprime {name}, {percent} %."),
+    "Drucker druckt {name}.": ("Printer is printing {name}.", "L’imprimante imprime {name}."),
+    "Drucker pausiert: {name}.": ("Printer paused: {name}.", "Imprimante en pause : {name}."),
+    "Drucker meldet einen Fehler.": ("The printer reports an error.", "L’imprimante signale une erreur."),
+    "Drucker bereit.": ("Printer ready.", "Imprimante prête."),
     "Filamente und Farben": ("Filaments and colours", "Filaments et couleurs"),
     "Freunde wählen daraus beim Einreichen. Jedes Filament hat automatisch „Random“: Dann entscheidest du die Farbe.":
         ("Friends choose from these when submitting. Every filament automatically has “Random”: then you decide the colour.",
@@ -652,6 +776,12 @@ T = {
                                                               "Indique soit un lien, soit un fichier 3D."),
     "Bitte einen Link mit http:// oder https:// eingeben.": ("Please enter a link starting with http:// or https://.",
                                                              "Saisis un lien commençant par http:// ou https://."),
+    "Freund": ("Friend", "Ami"),
+    "Zuteilen": ("Assign", "Attribuer"),
+    "Bitte wählen": ("Please choose", "Veuillez choisir"),
+    "Bitte einen Freund auswählen.": ("Please choose a friend.", "Veuillez choisir un ami."),
+    "Der Auftrag hat schon einen Auftraggeber.": ("This request already has an owner.", "Cette demande a déjà un demandeur."),
+    "Die Werkstatt hat dir diesen Auftrag zugeordnet.": ("The workshop assigned this request to you.", "L’atelier t’a attribué cette demande."),
     "Bitte Filament und Farbe auswählen.": ("Please choose a filament and colour.", "Choisis un filament et une couleur."),
     "Das Modell ({dims} mm) passt nicht in den Druckbereich ({bed} mm).":
         ("The model ({dims} mm) doesn’t fit the build volume ({bed} mm).",
@@ -863,15 +993,17 @@ T = {
     "Bitte zahl den Betrag an die Werkstatt, bevor gedruckt wird. Sie setzt den Haken, sobald er angekommen ist.":
         ("Please pay the amount to the workshop before printing. It ticks the box once the money has arrived.",
          "Merci de payer le montant à l'atelier avant l'impression. Il coche la case dès que l'argent est arrivé."),
-    "Der Preis wird von deinem Guthaben abgebucht ({balance} da). Reicht es nicht, lass es bei der Werkstatt aufladen.":
-        ("The price is deducted from your credit ({balance} available). If it is not enough, have it topped up at the workshop.",
-         "Le prix est déduit de ton crédit ({balance} disponible). S'il ne suffit pas, fais-le recharger à l'atelier."),
-    "Wird automatisch abgebucht, sobald das Guthaben reicht ({balance} da).":
-        ("Charged automatically as soon as the credit is enough ({balance} available).",
-         "Débité automatiquement dès que le crédit suffit ({balance} disponible)."),
-    "Du zahlst vorab: Der Preis wird von deinem Guthaben abgebucht. Dein Guthaben: {balance}.":
-        ("You pay in advance: the price is deducted from your credit. Your credit: {balance}.",
-         "Tu paies d'avance : le prix est déduit de ton crédit. Ton crédit : {balance}."),
+    "Der Preis wird von deinem Guthaben abgebucht, sobald die Werkstatt den Auftrag annimmt ({balance} da). Reicht es nicht, lass es bei der Werkstatt aufladen.":
+        ("The price is deducted from your credit once the workshop accepts the order ({balance} available). If it is not enough, have it topped up at the workshop.",
+         "Le prix est déduit de ton crédit dès que l'atelier accepte la demande ({balance} disponible). S'il ne suffit pas, fais-le recharger à l'atelier."),
+    "Wird abgebucht, sobald du den Auftrag annimmst (Status „geplant“) und das Guthaben reicht ({balance} da).":
+        ("Charged as soon as you accept the order (status “planned”) and the credit is enough ({balance} available).",
+         "Débité dès que tu acceptes la demande (statut « planifié ») et que le crédit suffit ({balance} disponible)."),
+    "Du zahlst vorab: Der Preis wird von deinem Guthaben abgebucht, sobald die Werkstatt den Auftrag annimmt. Dein Guthaben: {balance}.":
+        ("You pay in advance: the price is deducted from your credit once the workshop accepts the order. Your credit: {balance}.",
+         "Tu paies d'avance : le prix est déduit de ton crédit dès que l'atelier accepte la demande. Ton crédit : {balance}."),
+    "Schätzung als Preis übernehmen ({price})":
+        ("Use estimate as price ({price})", "Reprendre l'estimation comme prix ({price})"),
     "Du zahlst vorab: Nach dem Einreichen siehst du den Preis. Gedruckt wird, sobald die Werkstatt die Zahlung bestätigt hat.":
         ("You pay in advance: after submitting you will see the price. Printing starts once the workshop has confirmed the payment.",
          "Tu paies d'avance : après l'envoi tu vois le prix. L'impression commence dès que l'atelier a confirmé le paiement."),

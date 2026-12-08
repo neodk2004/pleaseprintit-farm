@@ -20,7 +20,7 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 - **Sign-in with OpenID Connect** (e.g. Authentik) in addition to invite and password
 
 ## Spoolman, backup and storage
-- **Spoolman** (experimental): enter its address under Settings → Connections, then “Import from Spoolman” under Filaments. Stock only changes when you click; a login in front of Spoolman is not supported.
+- **Spoolman** (experimental): enter its address under Settings → Connections, then “Import from Spoolman” under Filaments, by click or on a schedule. Custom materials, renames and removed filaments are followed; a login in front of Spoolman is not supported.
 - **System backup** under Settings → Workshop: database and images, without 3D files, up to 100 MB. Friends sign in again after a restore.
 - **3D files on their own drive:** stop the app, move `data/models`, `chown` the folder to uid 1000, set `MODELS_PATH` and `COMPOSE_FILE=compose.yaml:compose.models.yaml` in `.env`.
 
