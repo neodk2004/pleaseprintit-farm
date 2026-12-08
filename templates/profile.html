@@ -56,8 +56,8 @@
 {% if sso %}<section class="card rise" style="--i:2">
   <h3>{{ icon('external') }} {{ _('Anmeldung mit {name}', name=sso) }}</h3>
   {% if g.user.oidc %}<p class="muted">{{ _('✓ Verknüpft. Du kannst dich auch mit {name} anmelden.', name=sso) }}</p>
-  <form method="post" action="{{ url_for('oidc_unlink') }}"><button class="btn">{{ _('Verknüpfung lösen') }}</button></form>
-  <p class="hint">{{ _('Ohne Verknüpfung brauchst du dein Passwort. Hast du keines, hilft dir „Passwort vergessen“ oder die Werkstatt.') }}</p>
+  {% if local_login %}<form method="post" action="{{ url_for('oidc_unlink') }}"><button class="btn">{{ _('Verknüpfung lösen') }}</button></form>
+  <p class="hint">{{ _('Ohne Verknüpfung brauchst du dein Passwort. Hast du keines, hilft dir „Passwort vergessen“ oder die Werkstatt.') }}</p>{% endif %}
   {% else %}<p class="muted">{{ _('Verknüpfe dein Konto, dann kannst du dich auch mit {name} anmelden.', name=sso) }}</p>
   <a class="btn" href="{{ url_for('oidc_login', link=link_key()) }}">{{ _('Mit {name} verknüpfen', name=sso) }}</a>{% endif %}
 </section>{% endif %}

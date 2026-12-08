@@ -58,6 +58,11 @@ T = {
     # --- Farm: SSO ---
     "Die Anmeldung per {name} klappt gerade nicht.": ("Signing in with {name} is not working right now.", "La connexion avec {name} ne fonctionne pas pour le moment."),
     "Dieses {name}-Konto ist schon mit einem anderen Konto verknüpft.": ("This {name} account is already linked to another account.", "Ce compte {name} est déjà associé à un autre compte."),
+    "Deine Gruppen erlauben keine Anmeldung mit {name}.":
+        ("Your groups do not allow sign-in with {name}.", "Tes groupes ne permettent pas la connexion avec {name}."),
+    "Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung.":
+        ("There is no account here for this {name} identity yet. You need an invitation.",
+         "Il n’existe pas encore de compte pour cette identité {name}. Tu as besoin d’une invitation."),
     "Dieses Konto ist gesperrt.": ("This account is disabled.", "Ce compte est bloqué."),
     "Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung, oder du meldest dich mit Passwort an und verknüpfst es im Profil.":
         ("There is no account here for this {name} account yet. You need an invite, or sign in with your password and link it in your profile.",

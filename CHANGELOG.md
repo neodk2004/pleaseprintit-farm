@@ -1,10 +1,13 @@
 # Changelog
 
-## [0.1.0-beta.7] – 2026-12-07
+## [0.1.0-beta.8] – 2026-12-08
 
-Based on PleasePrintit 1.14.2.
+Based on PleasePrintit 1.14.2. Versions 0.1.0-beta.6 and 0.1.0-beta.7 were not released separately; everything is in this release.
 
 ### Added
+- OIDC settings (contributed by bucketphobia): `LOCAL_LOGIN=false` for sign-in only through your provider, `OIDC_AUTO_CREATE_USERS` for accounts without an invitation, `OIDC_AUTOLOGIN` to go straight to the provider, `OIDC_SCOPES`, and `OIDC_GROUP_MAPPING` to give roles from the `groups` claim. Without these settings nothing changes. See the README.
+- Order cost estimates: Settings → Workshop shows material costs alone or full costs, either with the simple surcharge or itemized (filament, electricity, labor, upkeep) from an estimated print time that can be overridden per order (contributed by bucketphobia).
+- “Use estimate as price” on an order: one click turns the shown estimate into the fixed price (when “Pay in advance” is on).
 - Friends can edit (title, quantity, filament) or delete their own request while it is still “new”; the workshop is notified. Editing stops once you have named a price; paid requests cannot be deleted.
 - Creality K2 via Moonraker (optional, Settings → Printer): status in the queue, send sliced G-code from an accepted request and start it with the chosen CFS slot; still picture, timelapse and live view with a go2rtc camera (contributed by elpatron68). This connects one printer, independent of the farm's printer list.
 - MakerWorld preview through its model API as an opt-in experiment (Settings → Connections → Link preview, off by default; MakerWorld's terms don't allow automated fetching, the choice is yours) (contributed by elpatron68).
@@ -12,32 +15,32 @@ Based on PleasePrintit 1.14.2.
 - Assign a request you created yourself to a friend, once, under “From”. The friend sees it in their requests and gets an email; in credit mode, planned or finished requests are charged right away if the credit is enough (plan by elpatron68).
 
 ### Changed
+- Credit is charged when you accept the order (status “Planned”), no longer when it is submitted.
 - Spoolman remembers the filament ID: renames no longer create a second colour, colours whose filament disappears from Spoolman are hidden, colours added by hand stay as they are.
 - The printer address is checked without a regular expression (code scanning hint).
+- The Compose health checks call `/?autologin=0`, so they keep working with `OIDC_AUTOLOGIN=true`.
+
+### Security
+- CSRF protection: every form of a signed-in user carries a session token, also the printer dock and the preview upload. Reload open pages once after updating.
+- The app refuses to start with `LOCAL_LOGIN=false` unless `OIDC_GROUP_MAPPING` names an admin group, so you cannot lock yourself out of the workshop.
 
 ### Fixed
 - Models placed at an angle: the size check rotated the bounding box instead of the vertices, so a part that fits the bed diagonally in the slicer counted as too big. The check now measures the vertices (contributed by elpatron68).
 
-## [0.1.0-beta.6] – 2026-12-06
+## [0.1.0-beta.5] – 2026-12-06
 
-Based on PleasePrintit 1.13.0. Includes everything of 0.1.0-beta.4 and 0.1.0-beta.5 from earlier the same day.
+Based on PleasePrintit 1.12.1. Includes everything of 0.1.0-beta.4 from earlier the same day.
 
 ### Added
-- Order cost estimates: Settings → Workshop shows material costs alone or full costs, either with the simple surcharge or itemized (filament, electricity, labor, upkeep) from an estimated print time that can be overridden per order (contributed by bucketphobia).
-- “Use estimate as price” on an order: one click turns the shown estimate into the fixed price (when “Pay in advance” is on).
 - Spoolman: optional schedule for the import (Settings → Filaments). It only applies after one manual import; a new address starts over.
 - Several 3D files per request (up to 20). Each file has to fit at least one active printer; assigning a request to a printer, the suggestion and automatic assignment check every file against that printer's build volume.
 - Bambuddy sync with prices and stock, optionally on a schedule; used-up colours disappear, low stock is flagged (contributed by bucketphobia).
 - A hint on how to put the app on the home screen of phones and tablets.
 
 ### Changed
-- Credit is charged when you accept the order (status “Planned”), no longer when it is submitted.
 - Drag and drop redesigned: a printer dock slides up from the bottom while you drag and stays visible as long as open requests are assigned; the list scrolls behind it. Each printer shows how many open requests it has.
 - The dragged request follows the pointer as a card; printers that don't fit are greyed out. Esc cancels.
 - Assigning no longer reloads the page; an animation shows the progress and “assigned” only appears once the server has saved it.
-
-### Security
-- CSRF protection: every form of a signed-in user carries a session token, also the printer dock and the preview upload. Reload open pages once after updating.
 
 ### Fixed
 - The old drop bar took over the styles of the upload field and was far too large.

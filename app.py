@@ -963,16 +963,23 @@ def set_lang():
 @app.before_request
 def load_user():
     g.nonce = secrets.token_urlsafe(16)
-    g.admin = bool(session.get("admin"))
     g.user = None
+    oidc = session.get("oidc")
+    if not LOCAL_LOGIN and not oidc and (session.get("uid") or session.get("admin")):
+        session.clear()
     if uid := session.get("uid"):
         with db() as con:
             g.user = con.execute("SELECT * FROM users WHERE id = ? AND active = 1", (uid,)).fetchone()
             if session.get("epoch", "") != text_setting(con, "session_epoch"):
                 g.user = None   # Stand wurde zurückgespielt: dieselbe ID kann jetzt jemand anderem gehören
-        if not g.user:
+        if not g.user or (oidc and (not OIDC_ISSUER or g.user["oidc"] != oidc)):
             session.clear()
+            g.user = None
+    g.admin = bool(session.get("admin"))
     g.lang = pick_lang()
+    if not LOCAL_LOGIN and (request.endpoint in {"login", "forgot", "reset", "create_reset", "oidc_unlink"}
+                            or (request.endpoint == "invite" and request.method == "POST")):
+        abort(403)
     if request.endpoint not in PUBLIC and not (g.admin or g.user):
         if request.method == "GET" and request.endpoint in PAGES:   # z. B. Link aus einer Status-Mail
             return redirect(url_for("index", next=request.full_path.rstrip("?")))
@@ -1096,7 +1103,8 @@ def helpers():
             "reason_text": reason_text, "reason_short": reason_short, "_": _, "status_label": status_label,
             "color_name": color_name, "num": num, "dec": dec, "money": money, "PRINTED": PRINTED, "cur": cur, "cur_code": cur_code, "currencies": CURRENCIES, "languages": i18n.LANGS,
             "js_texts": lambda: i18n.js_texts(g.lang), "saved_slot": saved_slot,
-            "year": time.localtime().tm_year, "public": public, "max_qty": MAX_QTY, "edition": EDITION, "sso": OIDC_NAME if OIDC_ISSUER else "", "link_key": link_key}}
+            "year": time.localtime().tm_year, "public": public, "max_qty": MAX_QTY, "edition": EDITION, "sso": OIDC_NAME if OIDC_ISSUER else "", "link_key": link_key,
+            "local_login": LOCAL_LOGIN, "oidc_auto_create_users": bool(OIDC_ISSUER and OIDC_AUTO_CREATE_USERS)}}
 
 
 # ponytail: Fehlversuche im Arbeitsspeicher (ein Prozess); nach Neustart leer. Reicht für einen Freundeskreis.
@@ -1126,9 +1134,10 @@ def sign_in(uid):
         session["epoch"] = text_setting(con, "session_epoch")
 
 
-def safe_next():
+def safe_next(nxt=None):
     """Nur Pfade auf dieser Seite, damit niemand über den Login auf fremde Seiten weiterleiten kann."""
-    nxt = request.form.get("next", "")
+    if nxt is None:
+        nxt = request.form.get("next", "")
     # isprintable: Browser werfen Tab und Zeilenumbruch aus URLs, aus "/<Tab>/fremd.example" würde "//fremd.example"
     ok = nxt.isprintable() and nxt.startswith("/") and not nxt.startswith(("//", "/\\"))
     return nxt if ok else url_for("index")
@@ -1156,17 +1165,56 @@ def login():
     return render_template("login.html", error=_("Name oder Passwort falsch.")), 401
 
 
-# --- Farm: Anmeldung per OpenID Connect (Authentik u. a.), zusätzlich zu Einladung und Passwort --------------
-# Eingerichtet nur über die .env. Konten entstehen nie von selbst: entweder mit gültiger Einladung oder durch
-# Verknüpfen, während man angemeldet ist. E-Mail-Adressen werden bewusst nicht zum Zuordnen benutzt.
+# --- Farm: Anmeldung per OpenID Connect (Authentik u. a.) ----------------------
+# E-Mail-Adressen werden bewusst nicht zum Zuordnen benutzt.
+
+def env_flag(name, default):
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name}: true/false erwartet")
+
+
+def oidc_group_mapping():
+    raw = os.environ.get("OIDC_GROUP_MAPPING", "").strip()
+    if not raw:
+        return None
+    try:
+        mapping = json.loads(raw)
+    except ValueError as e:
+        raise ValueError("OIDC_GROUP_MAPPING: ungültiges JSON") from e
+    if not isinstance(mapping, dict) or any(
+        role not in {"admin", "user"} or not isinstance(groups, list)
+        or any(not isinstance(group, str) or not group.strip() for group in groups)
+        for role, groups in mapping.items()
+    ):
+        raise ValueError("OIDC_GROUP_MAPPING: JSON-Objekt mit Gruppenlisten für admin und user erwartet")
+    return mapping
+
 
 OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
 OIDC_NAME = os.environ.get("OIDC_NAME", "").strip() or "SSO"
+LOCAL_LOGIN = env_flag("LOCAL_LOGIN", True)
+OIDC_AUTO_CREATE_USERS = env_flag("OIDC_AUTO_CREATE_USERS", False)
+OIDC_AUTOLOGIN = env_flag("OIDC_AUTOLOGIN", False)
+OIDC_GROUP_MAPPING = oidc_group_mapping()
+OIDC_SCOPES = os.environ.get("OIDC_SCOPES", "").split() or ["openid", "profile"]
+if not LOCAL_LOGIN and not OIDC_ISSUER:
+    raise ValueError("LOCAL_LOGIN=false benötigt OIDC_ISSUER")
+if not LOCAL_LOGIN and not (OIDC_GROUP_MAPPING or {}).get("admin"):   # sonst kommt niemand mehr in die Werkstatt
+    raise ValueError("LOCAL_LOGIN=false benötigt OIDC_GROUP_MAPPING mit einer admin-Gruppe")
+if "openid" not in OIDC_SCOPES:
+    raise ValueError("OIDC_SCOPES benötigt openid")
+
 oauth = OAuth(app)
 if OIDC_ISSUER:
     oauth.register("sso", client_id=os.environ.get("OIDC_CLIENT_ID"), client_secret=os.environ.get("OIDC_CLIENT_SECRET"),
                    server_metadata_url=OIDC_ISSUER.rstrip("/") + "/.well-known/openid-configuration",
-                   client_kwargs={"scope": "openid profile", "code_challenge_method": "S256", "default_timeout": 10})
+                   client_kwargs={"scope": " ".join(OIDC_SCOPES), "code_challenge_method": "S256", "default_timeout": 10})
 
 
 def sso_error(text, code=403):
@@ -1179,6 +1227,7 @@ def oidc_login():
         abort(404)
     session.pop("sso_invite", None)
     session.pop("sso_link", None)
+    session["sso_next"] = safe_next(request.args.get("next", ""))
     if g.user and request.args.get("link"):
         # Marke aus dem Profil: Eine fremde Seite kann so keine Verknüpfung anstoßen
         if not hmac.compare_digest(request.args["link"].encode(), session.get("link_key", "").encode() or b"-"):
@@ -1207,6 +1256,18 @@ def oidc_callback():
         app.logger.warning("SSO-Antwort abgelehnt: %s", e)
         return sso_error(_("Die Anmeldung per {name} klappt gerade nicht.", name=OIDC_NAME))
     link, invite_ = session.pop("sso_link", None), session.pop("sso_invite", None)
+    nxt = session.pop("sso_next", url_for("index"))
+    role = "user"
+    if OIDC_GROUP_MAPPING is not None:
+        groups = info.get("groups")
+        groups = groups if isinstance(groups, list) else []
+        role = next((candidate for candidate in ("admin", "user")
+                     if any(group in groups for group in OIDC_GROUP_MAPPING.get(candidate, []))), None)
+        if role is None:
+            if session.get("oidc") == ident:
+                session.clear()
+                g.admin, g.user = False, None
+            return sso_error(_("Deine Gruppen erlauben keine Anmeldung mit {name}.", name=OIDC_NAME))
     with WRITE, db() as con:   # GET, deshalb hier selbst sperren
         u = con.execute("SELECT * FROM users WHERE oidc = ?", (ident,)).fetchone()
         if link:
@@ -1225,13 +1286,19 @@ def oidc_callback():
             token = token.lower() if len(token) == INVITE_LEN else token
             inv = token and con.execute("SELECT 1 FROM invites WHERE token = ? AND used_by IS NULL "
                                         "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
-            if not inv:
+            if not inv and not OIDC_AUTO_CREATE_USERS:
                 fail(ip)
+                if not LOCAL_LOGIN:
+                    return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung.", name=OIDC_NAME))
                 return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung, oder du meldest dich mit Passwort an und verknüpfst es im Profil.", name=OIDC_NAME))
             uid = create_sso_user(con, info, ident)
-            con.execute("UPDATE invites SET used_by = ? WHERE token = ?", (uid, token))
+            if inv:
+                con.execute("UPDATE invites SET used_by = ? WHERE token = ?", (uid, token))
     sign_in(uid)
-    return redirect(url_for("index"))
+    session["oidc"] = ident
+    if role == "admin":
+        session["admin"] = True
+    return redirect(nxt)
 
 
 @app.post("/me/sso/unlink")
@@ -1265,7 +1332,7 @@ def create_sso_user(con, info, ident):
 @app.post("/logout")
 def logout():
     session.clear()
-    return redirect(url_for("index"))
+    return redirect(url_for("index", autologin=0) if OIDC_AUTOLOGIN and OIDC_ISSUER else url_for("index"))
 
 
 @app.route("/invite/<token>", methods=["GET", "POST"])
@@ -1303,6 +1370,8 @@ def invite(token):
 @app.get("/")
 def index():
     if not (g.admin or g.user):
+        if OIDC_AUTOLOGIN and OIDC_ISSUER and request.args.get("autologin") != "0":
+            return redirect(url_for("oidc_login", next=request.args.get("next")))
         return render_template("login.html")
     where, args = [], []
     f = request.args
@@ -1382,7 +1451,7 @@ def archive():
 
 def new_page(error=None, code=200):
     with db() as con:
-        prepay = pay_mode(con) if g.user and g.user["prepay"] else ""
+        prepay = pay_mode(con) if not g.admin and g.user and g.user["prepay"] else ""
         return render_template("new.html", error=error, options=filament_options(con), bed=bed(con), beds=beds(con), prepay=prepay,
                                balance=balance(con, g.user["id"]) if prepay == "credit" else None), code
 

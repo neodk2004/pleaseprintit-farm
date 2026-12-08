@@ -53,7 +53,23 @@ Open `http://<your-host>:8080` and sign in as **admin**. Add your printers under
    ```
 4. `docker compose up -d`
 
-New accounts still need an invite. Existing users link their account in their profile. The `admin` account signs in with its password only. Tested with Authentik 2026.8.7.
+By default, new accounts need an invitation, existing users can link their identity in their profile, and the built-in `admin` account uses its password.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `LOCAL_LOGIN` | `true` | Set to `false` for OIDC-only sign-in, including for administrators. Requires an `admin` group in `OIDC_GROUP_MAPPING`, otherwise the app does not start. Link existing accounts and verify OIDC admin access before switching. |
+| `OIDC_AUTO_CREATE_USERS` | `false` | Set to `true` to create an account at first successful OIDC sign-in without an invitation. |
+| `OIDC_AUTOLOGIN` | `false` | Set to `true` to redirect visitors to the provider from the sign-in page. Open `/?autologin=0` to show the sign-in page directly. |
+| `OIDC_SCOPES` | `openid profile` | Space-separated scopes to request. Include `openid` and add the scope your provider needs to send groups, if applicable. |
+| `OIDC_GROUP_MAPPING` | unset | JSON object with `admin` and/or `user` arrays of exact group names from the ID token's `groups` claim. |
+
+For example, in `.env`:
+
+```dotenv
+OIDC_GROUP_MAPPING='{"admin":["farm-admins"],"user":["farm-users","friends"]}'
+```
+
+With a mapping, an admin match takes precedence and identities without a matching group cannot sign in. An explicit `{}` therefore denies all OIDC sign-ins. Roles are checked at OIDC sign-in. Without a mapping, OIDC users receive the regular user role. Mapping a role does not bypass the invitation requirement unless automatic account creation is enabled. With local sign-in disabled, `ADMIN_PASSWORD` is still required to confirm backup downloads and restores.
 
 ## Coming from PleasePrintit
 
