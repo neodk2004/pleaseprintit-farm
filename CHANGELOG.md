@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.0-beta.10] – 2026-12-09
+
+Based on PleasePrintit 1.15.0.
+
+### Added
+- Notifications for friends (idea by elpatron68 in the core project, #32): in their profile each friend sets up email, ntfy (topic on the server the workshop enters under Settings → Notifications) or Apprise (Telegram, Discord, Slack, Pushover, Pushbullet). Anyone without a way sees a notice that they have to check the order themselves, and the workshop sees them marked “not notified” in the friends list.
+- Notification levels per friend: every status change (default), only finished or rejected, or no status notifications. Messages, offers and assignments from the workshop always arrive. Level and pause apply to every way.
+- Apprise only for services with a fixed target server, no `?` options, and the address is never shown again. With ntfy the friend only enters a topic.
+- Store G-code with an order (upload, download, replace, remove) and send it later without a new file; it goes to the order's printer.
+- New dependency: `apprise` 2.3.0.
+
 ## [0.1.0-beta.9] – 2026-12-08
 
 Based on PleasePrintit 1.14.2.
