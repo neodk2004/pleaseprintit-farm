@@ -6,10 +6,23 @@ LANGS = {"de": "Deutsch", "en": "English", "fr": "Français"}
 DEFAULT = "de"
 
 T = {
+    "Deine Meldungen (Auftragsnummer, Titel, Nachrichten der Werkstatt, Link) laufen dann über diesen ntfy-Server. Dessen Datenschutzregeln gelten zusätzlich.": (
+        "Your notifications (request number, title, messages from the workshop, link) then go through this ntfy server. Its privacy rules apply as well.",
+        "Tes notifications (numéro de la demande, titre, messages de l’atelier, lien) passent alors par ce serveur ntfy. Ses règles de confidentialité s’appliquent aussi."),
+    "Deine Meldungen (Auftragsnummer, Titel, Nachrichten der Werkstatt, Link) gehen dann an den Dienst hinter dieser Adresse, z. B. Telegram. Dessen Datenschutzregeln gelten zusätzlich.": (
+        "Your notifications (request number, title, messages from the workshop, link) then go to the service behind this address, e.g. Telegram. Its privacy rules apply as well.",
+        "Tes notifications (numéro de la demande, titre, messages de l’atelier, lien) sont alors envoyées au service derrière cette adresse, p. ex. Telegram. Ses règles de confidentialité s’appliquent aussi."),
+    "Sobald hier ein Server steht, hängt die Datenschutzseite automatisch einen Absatz dazu an.": (
+        "As soon as a server is entered here, the privacy page automatically appends a paragraph about it.",
+        "Dès qu’un serveur est saisi ici, la page de confidentialité ajoute automatiquement un paragraphe à ce sujet."),
+    "Nutzt jemand ntfy oder Apprise, hängt die Seite dafür automatisch einen Absatz an deinen Text an (siehe Vorschau). Er steht nicht in diesem Feld.": (
+        "If anyone uses ntfy or Apprise, the page automatically appends a paragraph about it to your text (see preview). It is not part of this field.",
+        "Si quelqu’un utilise ntfy ou Apprise, la page ajoute automatiquement un paragraphe à ton texte (voir l’aperçu). Il ne fait pas partie de ce champ."),
+    "Wird automatisch angehängt": ("Appended automatically", "Ajouté automatiquement"),
+    "Im Moment nutzt niemand ntfy oder Apprise, also hängt die Seite nichts an.": ("Nobody is using ntfy or Apprise at the moment, so nothing is appended.", "Personne n’utilise ntfy ou Apprise pour l’instant, rien n’est ajouté."),
     # --- Allgemein, Navigation ---
-    "Du bekommst keine Meldungen zu deinen Aufträgen. Schau selbst im Auftrag nach dem Status – oder hinterlege in deinem Profil einen Weg, über den wir dich erreichen.":
-        ("You will not be notified about your orders. Check the order for its status yourself – or add a way to reach you in your profile.",
-         "Tu ne recevras aucune notification pour tes commandes. Consulte toi-même l’état de la commande – ou indique dans ton profil comment te joindre."),
+    "Du bekommst keine Meldungen zu deinen Aufträgen.": ("You are not getting any notifications about your requests.", "Tu ne reçois aucune notification sur tes demandes."),
+    "Benachrichtigung einrichten": ("Set up notifications", "Configurer les notifications"),
     "Benachrichtigungen": ("Notifications", "Notifications"),
     "Hinterlege mindestens einen Weg, damit wir dir sagen können, wie es um deine Aufträge steht: E-Mail, ntfy oder Apprise. Alles ist freiwillig; ohne Weg schaust du selbst im Auftrag nach dem Status.":
         ("Add at least one way for us to tell you how your orders are doing: email, ntfy or Apprise. All of it is optional; without one you check the order for its status yourself.",
@@ -39,7 +52,6 @@ T = {
     "Wenn du hier einen Server einträgst, können Freunde in ihrem Profil ein eigenes Thema angeben und bekommen darüber Meldungen zu ihren Aufträgen. Ist es dein eigener Server mit Zugang, gilt dein Zugang auch für sie. Leer = Freunde können ntfy nicht nutzen.":
         ("If you enter a server here, friends can set their own topic in their profile and get notifications about their orders. If it is your own server with access control, your access applies to them too. Empty = friends cannot use ntfy.",
          "Si tu indiques un serveur ici, tes amis peuvent définir leur propre sujet dans leur profil et recevoir des notifications sur leurs commandes. S’il s’agit de ton serveur avec accès protégé, ton accès s’applique aussi à eux. Vide = les amis ne peuvent pas utiliser ntfy."),
-    "Zum Profil": ("Go to profile", "Vers le profil"),
     "Bei jeder Statusänderung": ("On every status change", "À chaque changement d’état"),
     "Nur wenn ein Auftrag fertig oder abgelehnt ist": ("Only when an order is finished or rejected", "Seulement quand une commande est terminée ou refusée"),
     "Nachrichten, Angebote und Zuteilungen der Werkstatt bekommst du immer.": ("You always get messages, offers and assignments from the workshop.", "Tu reçois toujours les messages, offres et attributions de l’atelier."),
@@ -522,9 +534,9 @@ T = {
     "Gilt für die ganze App und für deine Status-Mails.": ("Applies to the whole app and to your status emails.",
                                                           "S’applique à toute l’application et à tes e-mails de statut."),
     "Was gespeichert wird": ("What is stored", "Ce qui est enregistré"),
-    "Dein Name, dein Passwort (nur verschlüsselt), deine Aufträge mit Dateien, deine Sprache und – falls eingetragen – deine E-Mail-Adresse. Nur die Werkstatt sieht deine Aufträge. Die Adresse wird nur für Status-Mails genutzt und nicht weitergegeben.":
-        ("Your name, your password (hashed only), your requests with files, your language and – if entered – your email address. Only the workshop sees your requests. The address is used for status emails only and never shared.",
-         "Ton nom, ton mot de passe (uniquement chiffré), tes demandes avec fichiers, ta langue et – si tu l’as saisie – ton adresse e-mail. Seul l’atelier voit tes demandes. L’adresse ne sert qu’aux e-mails de statut et n’est jamais transmise."),
+    "Dein Name, dein Passwort (nur verschlüsselt), deine Aufträge mit Dateien, deine Sprache und – falls eingetragen – deine E-Mail-Adresse, dein ntfy-Thema und deine Apprise-Adresse. Nur die Werkstatt sieht deine Aufträge. Diese Angaben dienen nur den Meldungen zu deinen Aufträgen und gehen nur an den Weg, den du selbst einträgst.":
+        ("Your name, your password (hashed only), your requests with files, your language and – if entered – your email address, your ntfy topic and your Apprise address. Only the workshop sees your requests. This information is used only for notifications about your requests and goes only to the channel you enter yourself.",
+         "Ton nom, ton mot de passe (uniquement chiffré), tes demandes avec fichiers, ta langue et – si tu les as saisis – ton adresse e-mail, ton sujet ntfy et ton adresse Apprise. Seul l’atelier voit tes demandes. Ces informations ne servent qu’aux notifications de tes demandes et ne vont qu’au canal que tu saisis toi-même."),
 
     # --- Einstellungen ---
     "Werkstatt · Einstellungen": ("Workshop · settings", "Atelier · réglages"),
@@ -823,12 +835,17 @@ T = {
     "G-code entfernen": ("Remove G-code", "Retirer le G-code"),
     "Herunterladen": ("Download", "Télécharger"),
     "Hochladen": ("Upload", "Téléverser"),
-    "Ersetzen": ("Replace", "Remplacer"),
     "Hinterleg den geslicten G-code (.gcode, bis 100 MB). Er bleibt am Auftrag und lässt sich später an den Drucker senden.":
         ("Store the sliced G-code (.gcode, up to 100 MB). It stays with the request and can be sent to the printer later.",
          "Dépose le G-code tranché (.gcode, 100 Mo max.). Il reste avec la demande et peut être envoyé à l’imprimante plus tard."),
-    "Ohne Auswahl wird der hinterlegte G-code gesendet: {name}": ("Without a selection the stored G-code is sent: {name}",
-                                                                 "Sans sélection, le G-code déposé est envoyé : {name}"),
+    "G-code-Dateien hinzufügen": ("Add G-code files", "Ajouter des fichiers G-code"),
+    "Mehrere Dateien möglich, z. B. eine je Druckplatte. Eine Datei mit gleichem Namen wird ersetzt.":
+        ("Several files are possible, e.g. one per build plate. A file with the same name is replaced.",
+         "Plusieurs fichiers possibles, par ex. un par plateau. Un fichier du même nom est remplacé."),
+    "Andere G-code-Datei": ("Other G-code file", "Autre fichier G-code"),
+    "Zuletzt gesendet: {when}": ("Last sent: {when}", "Dernier envoi : {when}"),
+    "Höchstens {n} G-code-Dateien je Auftrag.": ("At most {n} G-code files per request.",
+                                                 "Au maximum {n} fichiers G-code par demande."),
     "Zuteilen": ("Assign", "Attribuer"),
     "Bitte wählen": ("Please choose", "Veuillez choisir"),
     "Bitte einen Freund auswählen.": ("Please choose a friend.", "Veuillez choisir un ami."),
@@ -904,6 +921,17 @@ T = {
     "✓ passt aufs Druckbett": ("✓ fits the print bed", "✓ tient sur le plateau"),
     "✗ größer als Druckbereich ({bed} mm)": ("✗ larger than the build volume ({bed} mm)",
                                             "✗ plus grand que le volume d’impression ({bed} mm)"),
+    "✓ Maße: {d} mm – passt gedreht aufs Druckbett (Platzbedarf {f} mm)":
+        ("✓ Dimensions: {d} mm – fits the print bed when rotated (footprint {f} mm)",
+         "✓ Dimensions : {d} mm – tient sur le plateau une fois tourné (emprise {f} mm)"),
+    "⚠ Maße: {d} mm – größer als der Druckbereich, aber jedes Teil passt einzeln. Die Werkstatt prüft das.":
+        ("⚠ Dimensions: {d} mm – larger than the build volume, but each part fits on its own. The workshop will check.",
+         "⚠ Dimensions : {d} mm – plus grand que le volume d’impression, mais chaque pièce tient seule. L’atelier vérifiera."),
+    "Projekt mit {n} Platten:": ("Project with {n} plates:", "Projet avec {n} plateaux :"),
+    "Platte {n}": ("Plate {n}", "Plateau {n}"),
+    "✓ passt gedreht aufs Druckbett": ("✓ fits the print bed when rotated", "✓ tient sur le plateau une fois tourné"),
+    "⚠ passt nur in Teilen – die Werkstatt prüft das": ("⚠ only fits in parts – the workshop will check",
+                                                      "⚠ ne tient qu’en plusieurs parties – l’atelier vérifiera"),
     "Modell konnte nicht angezeigt werden.": ("The model couldn’t be displayed.", "Impossible d’afficher le modèle."),
 
     # --- Einstellungen: Tabs ---
@@ -981,8 +1009,8 @@ T = {
     "{n} Tage": ("{n} days", "{n} jours"),
     "Lieblings-Filament": ("Favourite filament", "Filament préféré"),
     "Monat": ("Month", "Mois"),
-    "Letzte 12 Monate": ("Last 12 months", "12 derniers mois"),
-    "Letzte 6 Monate": ("Last 6 months", "6 derniers mois"),
+    "Nach Monaten": ("By month", "Par mois"),
+    "Total {year}": ("Total {year}", "Total {year}"),
     "Eingereicht zählt nach Datum des Auftrags, Gedruckt nach Datum des Drucks. Material und Kosten sind grob aus dem Modellvolumen geschätzt.":
         ("Submitted counts by request date, Printed by print date. Material and cost are rough estimates from the "
          "model volume.",
@@ -1109,6 +1137,9 @@ JS_KEYS = (
     "Als Werkstatt kannst du trotzdem anlegen.", "Bitte verkleinern oder teilen.",
     "Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?", "Maße: {d} mm (B × T × H)",
     "✓ passt aufs Druckbett", "✗ größer als Druckbereich ({bed} mm)", "Modell konnte nicht angezeigt werden.",
+    "✓ Maße: {d} mm – passt gedreht aufs Druckbett (Platzbedarf {f} mm)",
+    "⚠ Maße: {d} mm – größer als der Druckbereich, aber jedes Teil passt einzeln. Die Werkstatt prüft das.",
+    "Projekt mit {n} Platten:", "Platte {n}", "✓ passt gedreht aufs Druckbett", "⚠ passt nur in Teilen – die Werkstatt prüft das",
     "E-Mail", "Angaben gemäß § 5 DDG", "Kontakt", "Telefon", "Verantwortlich für den Inhalt", "Anschrift wie oben",
     "Privates, nicht-kommerzielles Angebot für einen geschlossenen Freundeskreis.",
 )
@@ -1149,6 +1180,33 @@ Sur un serveur privé. Les e-mails de statut passent par le fournisseur e-mail d
 
 Tes droits
 Accès, rectification et suppression de tes données : un petit message à l'atelier suffit. Tu peux supprimer toi-même ton adresse e-mail dans ton profil à tout moment.""",
+}
+
+PRIVACY_EXTRA = {
+    "de": {
+        "ntfy": """Meldungen über ntfy
+Trägst du in deinem Profil ein ntfy-Thema ein, schickt die Werkstatt Meldungen zu deinen Aufträgen (Auftragsnummer, Titel, Nachrichten der Werkstatt, Link) an den ntfy-Server {server}. Abweichend von „keine Weitergabe an Dritte“ liegen sie dort und gehen an alle, die das Thema abonnieren. Das Thema dient als Passwort. Für den Server gelten zusätzlich die Datenschutzregeln seines Betreibers. Das Thema kannst du jederzeit im Profil löschen.""",
+        "ntfy_own": """Meldungen an die Werkstatt
+Die Werkstatt bekommt Meldungen zu neuen Aufträgen und Rückfragen (mit deinem Namen, dem Titel und einem Link) per ntfy auf ihr Handy. Dafür nutzt sie einen ntfy-Server, für den die Datenschutzregeln seines Betreibers gelten.""",
+        "apprise": """Meldungen über Apprise
+Trägst du in deinem Profil eine Apprise-Adresse ein (z. B. für Telegram, Discord oder Slack), schickt die Werkstatt Meldungen zu deinen Aufträgen (Auftragsnummer, Titel, Nachrichten der Werkstatt, Link) an den Dienst, den diese Adresse nennt. Abweichend von „keine Weitergabe an Dritte“ erfährt dieser Dienst damit davon, und seine Datenschutzregeln gelten zusätzlich. Die Adresse wird nie wieder angezeigt und lässt sich jederzeit im Profil entfernen.""",
+    },
+    "en": {
+        "ntfy": """Notifications through ntfy
+If you enter an ntfy topic in your profile, the workshop sends notifications about your requests (request number, title, messages from the workshop, link) to the ntfy server {server}. Contrary to "no sharing with third parties", they are stored there and reach everyone who subscribes to the topic. The topic works as a password. The server operator's privacy rules apply as well. You can delete the topic in your profile at any time.""",
+        "ntfy_own": """Notifications to the workshop
+The workshop receives notifications about new requests and questions (with your name, the title and a link) on its phone through ntfy. It uses an ntfy server for this, and its operator's privacy rules apply.""",
+        "apprise": """Notifications through Apprise
+If you enter an Apprise address in your profile (e.g. for Telegram, Discord or Slack), the workshop sends notifications about your requests (request number, title, messages from the workshop, link) to the service named in that address. Contrary to "no sharing with third parties", that service learns of them, and its privacy rules apply as well. The address is never shown again and can be removed in your profile at any time.""",
+    },
+    "fr": {
+        "ntfy": """Notifications via ntfy
+Si tu saisis un sujet ntfy dans ton profil, l'atelier envoie des notifications sur tes demandes (numéro, titre, messages de l'atelier, lien) au serveur ntfy {server}. Contrairement à « aucune transmission à des tiers », elles y sont stockées et parviennent à toute personne abonnée au sujet. Le sujet sert de mot de passe. Les règles de confidentialité de l'exploitant du serveur s'appliquent aussi. Tu peux supprimer le sujet dans ton profil à tout moment.""",
+        "ntfy_own": """Notifications pour l'atelier
+L'atelier reçoit sur son téléphone, via ntfy, des notifications sur les nouvelles demandes et questions (avec ton nom, le titre et un lien). Il utilise pour cela un serveur ntfy dont l'exploitant a ses propres règles de confidentialité.""",
+        "apprise": """Notifications via Apprise
+Si tu saisis une adresse Apprise dans ton profil (p. ex. pour Telegram, Discord ou Slack), l'atelier envoie des notifications sur tes demandes (numéro, titre, messages de l'atelier, lien) au service indiqué par cette adresse. Contrairement à « aucune transmission à des tiers », ce service en a connaissance, et ses règles de confidentialité s'appliquent aussi. L'adresse n'est plus jamais affichée et peut être retirée de ton profil à tout moment.""",
+    },
 }
 
 _COL = {"en": 0, "fr": 1}

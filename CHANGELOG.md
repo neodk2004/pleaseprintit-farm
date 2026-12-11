@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-beta.11] – 2026-12-11
+
+Based on PleasePrintit 1.16.0.
+
+### Added
+- Several G-code files per request (e.g. one per build plate, up to 20). Each file goes to the request's printer on its own and remembers its own CFS spool assignment.
+- The privacy page adapts: if ntfy is used (for friends or for the workshop) or a friend has entered an Apprise address, a matching paragraph is appended to your own text (German, English, French). A hint appears where it is entered in the profile and in the settings.
+
+### Changed
+- Size check on upload: models that only fit the build volume when rotated are accepted, and 3MF projects with several plates are checked plate by plate. A model has to fit at least one active printer; each printer's own build volume counts. If the whole does not fit but every part does, there is only a notice and the workshop decides.
+- Statistics: empty months are gone. Earlier years appear as one "Total 2025" row, the current year by month. This also applies on the profile.
+- Interface polish: "Next step" sits above the 3D files on the request page, only "Accept" is bright orange, secondary actions are muted, small headings use normal case, the radio buttons in the profile line up, and the "no notifications" hint is a single line that no longer shows on the profile.
+- Dependencies: `apprise` 2.4.0 and `cryptography` 51.0.1, checked with `pip-audit`.
+
 ## [0.1.0-beta.10] – 2026-12-09
 
 Based on PleasePrintit 1.15.0.
