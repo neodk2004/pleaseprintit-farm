@@ -7,9 +7,19 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 **Deutsch:** Die Edition für mehrere Drucker. Der Autor hat selbst nur einen Drucker und freut sich über Rückmeldungen aus Setups mit mehreren. Rückmeldungen gern auf Deutsch als [Issue](https://github.com/neodk2004/pleaseprintit-farm/issues). Die Oberfläche ist auf Deutsch, Englisch und Französisch.
 
 <p align="center">
-  <img src="docs/drag-and-drop.png" alt="Request queue with a printer dock at the bottom: drag a request onto one of the printers to assign it" width="80%">
+  <img src="docs/assign-printers.webp" alt="Animation: three requests are dragged from the queue onto the printers K2 and H2D in the printer dock; a model that is too big for the Mini does not fit there" width="80%">
 </p>
-<p align="center"><sub>Assign requests by dragging them onto a printer. Demo data.</sub></p>
+<p align="center"><sub>Assign requests by dragging them onto a printer. Models that do not fit a printer cannot be dropped there. Demo data.</sub></p>
+
+<p align="center">
+  <img src="docs/queue-dark.png" alt="Request queue with the assigned printer shown on every request and the printer dock with the number of waiting requests" width="49%">
+  <img src="docs/order-assign-dark.png" alt="Request page with the 3D preview, a check against the build volume and the printer assignment with a suggestion" width="49%">
+</p>
+<p align="center"><sub>Left: the queue with a printer on every request. Right: a request with a suggested printer.</sub></p>
+<p align="center">
+  <img src="docs/printers-light.png" alt="Settings: your printers, each with its own name and build volume" width="60%">
+</p>
+<p align="center"><sub>Up to 20 printers, each with its own build volume. Light theme shown here, there is a dark one too.</sub></p>
 
 ## What Farm adds
 - Up to **20 printers**, each with its own build volume
