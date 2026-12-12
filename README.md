@@ -1,10 +1,10 @@
-# PleasePrintit Farm (beta)
+# PleasePrintit Farm
 
 The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for **more than one 3D printer**: friends submit print requests, you spread them over your printers and work through them in order. Self-hosted, one container, SQLite, no cloud.
 
-> **Beta.** The author owns only one printer, so this edition needs your testing. Back up your data, and please [open an issue](https://github.com/neodk2004/pleaseprintit-farm/issues) (English or German) with what works and what does not.
+> **Tested on one printer.** The author owns only one printer, so setups with several printers depend on your feedback. Back up your data, and please [open an issue](https://github.com/neodk2004/pleaseprintit-farm/issues) (English or German) with what works and what does not.
 
-**Deutsch:** Die Edition für mehrere Drucker, noch als Beta. Der Autor hat selbst nur einen Drucker und freut sich über Tester. Rückmeldungen gern auf Deutsch als [Issue](https://github.com/neodk2004/pleaseprintit-farm/issues). Die Oberfläche ist auf Deutsch, Englisch und Französisch.
+**Deutsch:** Die Edition für mehrere Drucker. Der Autor hat selbst nur einen Drucker und freut sich über Rückmeldungen aus Setups mit mehreren. Rückmeldungen gern auf Deutsch als [Issue](https://github.com/neodk2004/pleaseprintit-farm/issues). Die Oberfläche ist auf Deutsch, Englisch und Französisch.
 
 <p align="center">
   <img src="docs/drag-and-drop.png" alt="Request queue with a printer dock at the bottom: drag a request onto one of the printers to assign it" width="80%">

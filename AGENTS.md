@@ -4,7 +4,7 @@ Guide for AI coding agents (Claude Code, Codex, Copilot, Cursor …) working on 
 
 ## What this is
 
-**Farm edition (beta)** of [PleasePrintit](https://github.com/neodk2004/pleaseprintit): the same app plus several printers (up to 20), per-printer queues, loaded colours, automatic assignment and OpenID Connect sign-in. Friends must never see printer names.
+**Farm edition** of [PleasePrintit](https://github.com/neodk2004/pleaseprintit): the same app plus several printers (up to 20), per-printer queues, loaded colours, automatic assignment and OpenID Connect sign-in. Friends must never see printer names.
 
 PleasePrintit is a small, self-hosted **3D print request queue** for a private circle (up to ~50 people). Friends join via one-time invite link, submit print requests (model link or STL/3MF/STEP upload, filament, color, quantity), and the admin works through a sorted queue with 3D preview and cost estimate. Status flow: `neu` (submitted) → `geplant` (planned) → `gedruckt` (printed), or `abgelehnt` (rejected, with reason).
 

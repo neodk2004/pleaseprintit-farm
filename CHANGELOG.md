@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0] – 2026-12-12
+
+First stable release. The beta is over: the feature set of 0.1.0-beta.11 is unchanged, based on PleasePrintit 1.16.0.
+
+### Changed
+- `authlib` 1.9.11.
+- The README no longer calls the edition a beta. It was developed and tested on one printer, so feedback from setups with several printers is still welcome.
+
+### Upgrade
+- From 0.1.0-beta.x: set the image to `ghcr.io/neodk2004/pleaseprintit-farm:1.0.0` (or `:latest`). The data stays as it is, take a backup first.
+
 ## [0.1.0-beta.11] – 2026-12-11
 
 Based on PleasePrintit 1.16.0.
