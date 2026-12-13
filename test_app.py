@@ -1098,7 +1098,7 @@ with A.app.test_request_context():
     assert A.money(12.5) == "12,50 SAR"
 assert admin.post("/settings/currency", data={"currency": "EUR"}).status_code == 302
 # Aussehen: Design und Werkstattname (nur Werkstatt), ungültiges Design abgelehnt, Name wird escaped und gekürzt
-assert "Werkstatt: Türkis, Datenblatt" in admin.get("/settings?tab=werkstatt").data.decode()
+assert "<small>Türkis, Datenblatt</small>" in admin.get("/settings?tab=werkstatt").data.decode()
 assert 'data-design="werkstatt"' in admin.get("/").data.decode() and "<span>Please<b>Print</b>it</span>" in admin.get("/").data.decode()
 assert admin.post("/settings/look", data={"design": "grell", "shop_name": "X"}).status_code == 400
 assert dora.post("/settings/look", data={"design": "wald", "shop_name": "X"}).status_code == 403

@@ -1,8 +1,8 @@
 # Changelog
 
-## [1.1.0] – 2026-12-13
+## [1.1.1] – 2026-12-13
 
-Based on PleasePrintit 1.17.0.
+Based on PleasePrintit 1.17.1.
 
 ### Added
 - “How it works”: a help page for beginners, readable without signing in, with the tabs FAQ, House rules and The printer (your own text, a table of technical data, largest print size, filaments in stock). Edit the texts under **Settings → Workshop**. The idea comes from elpatron68’s onboarding site, thank you!
@@ -13,7 +13,14 @@ Based on PleasePrintit 1.17.0.
 ### Changed
 - The G-code list is compact and collapsible. Thanks to elpatron68 for the suggestion and the template.
 - “Workshop” in the settings has a second row of tabs.
-- Headings use “--” instead of the middle dot.
+- “--” instead of the middle dot in headings, texts and e-mails.
+- “Glas” design: real frosted glass with saturated, translucent surfaces over a wave graphic, light and dark.
+- The second row of tabs reads as a sub level, the design picker shows tiles with a colour sample, secondary buttons no longer look disabled.
+
+### Fixed
+- Terminal, Wald, Blueprint: clipped menu items, filters and labels.
+- Zeitung: figures sit on one baseline. Aurora: larger navigation icons. Panel: logo and workshop badge centred.
+- The leading zero next to headings is gone.
 
 ## [1.0.0] – 2026-12-12
 

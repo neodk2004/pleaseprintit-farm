@@ -2143,7 +2143,7 @@ def ntfy_message(e, lang, headline, comment=None, printer=None, url=None):
             lines.append(f"„{comment[:500]}“")
         else:
             if e["filament"]:
-                lines.append(f"{_('Filament')}: {e['filament']} · {color_name(e['color'])}")
+                lines.append(f"{_('Filament')}: {e['filament']} -- {color_name(e['color'])}")
             lines.append(f"{_('Stückzahl')}: {e['qty'] or 1}")
         msg = {"title": headline(), "message": "\n".join(lines),
                "click": url or public("entry", link_id=e["id"]),

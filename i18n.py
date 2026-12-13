@@ -453,8 +453,8 @@ T = {
     "Abgelehnt: {reason}": ("Declined: {reason}", "Refusée : {reason}"),
     "Der Freund liest: „{text}“": ("Your friend reads: “{text}”", "Ton ami lit : « {text} »"),
     "Modell wird geladen …": ("Loading model …", "Chargement du modèle …"),
-    "Ziehen zum Drehen · Mausrad oder zwei Finger zum Zoomen": ("Drag to rotate · scroll or pinch to zoom",
-                                                                 "Glisse pour tourner · molette ou deux doigts pour zoomer"),
+    "Ziehen zum Drehen -- Mausrad oder zwei Finger zum Zoomen": ("Drag to rotate -- scroll or pinch to zoom",
+                                                                 "Glisse pour tourner -- molette ou deux doigts pour zoomer"),
     "Status setzen": ("Set status", "Changer le statut"),
     "Ablehnen mit Grund": ("Decline with a reason", "Refuser avec un motif"),
     "(ein Klick genügt)": ("(one click is enough)", "(un clic suffit)"),
@@ -965,8 +965,8 @@ T = {
     "Die letzte Datei eines Auftrags ohne Link kann nicht gelöscht werden.":
         ("The last file of a request without a link cannot be deleted.",
          "Le dernier fichier d’une demande sans lien ne peut pas être supprimé."),
-    "oder klicken zum Auswählen · auch mehrere, zusammen bis 100 MB":
-        ("or click to choose · several allowed, up to 100 MB in total", "ou clique pour choisir · plusieurs possibles, 100 Mo au total"),
+    "oder klicken zum Auswählen -- auch mehrere, zusammen bis 100 MB":
+        ("or click to choose -- several allowed, up to 100 MB in total", "ou clique pour choisir -- plusieurs possibles, 100 Mo au total"),
     "Die Datei konnte nicht gelesen werden. Ist es eine echte STL-, 3MF- oder STEP-Datei?":
         ("The file couldn’t be read. Is it a real STL, 3MF or STEP file?",
          "Impossible de lire le fichier. Est-ce un vrai fichier STL, 3MF ou STEP ?"),
