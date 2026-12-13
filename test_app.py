@@ -815,13 +815,13 @@ admin.post("/settings/slicers", data={})
 
 # Einstellungen in Tabs: jeder Tab zeigt nur seinen Bereich; Speichern führt in denselben Tab zurück
 for tab, inside, outside in (("drucker", "bed_x", "tip_url"), ("filamente", "price_kg", "bed_x"),
-                             ("werkstatt", "tip_url", "imp_name"), ("meldungen", "ntfy_url", "tip_url"),
+                             ("werkstatt", "shop_name", "imp_name"), ("meldungen", "ntfy_url", "tip_url"),
                              ("verbindungen", "CULTS3D_KEY", "ntfy_url"), ("rechtliches", "imp_name", "price_kg"),
                              ("quatsch", "bed_x", "imp_name")):
     page = admin.get(f"/settings?tab={tab}").data.decode()
     assert f'name="{inside}"' in page and f'name="{outside}"' not in page, tab
 for path, data, tab in (("/settings/bed", {"fill": "50"}, "drucker"), ("/settings/bed", {"archive_days": "14"}, "werkstatt"),
-                        ("/settings/tip", {"tip_url": ""}, "werkstatt"), ("/settings/filaments", {"name": "ASA"}, "filamente"),
+                        ("/settings/tip", {"tip_url": ""}, "werkstatt&sub=preise"), ("/settings/filaments", {"name": "ASA"}, "filamente"),
                         ("/settings/legal", {}, "rechtliches")):
     assert admin.post(path, data=data).headers["Location"].endswith(f"/settings?tab={tab}"), path
 # Vorab zahlen: Haken pro Auftrag (order) und Guthaben-Konto (credit), pro Freund einschaltbar
@@ -879,7 +879,7 @@ page = dora.get(entry_path).data.decode()
 assert 'Kosten (Schätzung)' in page and '<span class="big">1,27 €</span>' in page
 assert request_list_price(dora) == "1,27 €"
 assert admin.post(estimate_path, data={"cost_estimate": "full"}).status_code == 302
-assert 'value="full" selected' in admin.get("/settings?tab=werkstatt").data.decode()
+assert 'value="full" selected' in admin.get("/settings?tab=werkstatt&sub=preise").data.decode()
 page = dora.get(entry_path).data.decode()
 assert 'Kosten (Schätzung)' in page and '<span class="big">2,03 €</span>' in page
 assert request_list_price(dora) == "2,03 €"
@@ -1088,11 +1088,11 @@ assert admin.post("/settings/currency", data={"currency": "XYZ"}).status_code ==
 assert admin.post("/settings/currency", data={"currency": "USD"}).status_code == 302
 _h = admin.get(f"/entry/{dn}").data.decode()
 assert "USD" in _h and "Neues Angebot" in _h, "Währung USD im Auftrag"
-assert "USD" in admin.get("/settings?tab=werkstatt").data.decode()
+assert "USD" in admin.get("/settings?tab=werkstatt&sub=preise").data.decode()
 with A.app.test_request_context():
     assert A.money(12.5) == "12,50 USD"
 assert admin.post("/settings/currency", data={"currency": "SAR"}).status_code == 302
-assert 'value="SAR" selected' in admin.get("/settings?tab=werkstatt").data.decode()
+assert 'value="SAR" selected' in admin.get("/settings?tab=werkstatt&sub=preise").data.decode()
 assert "SAR/kg" in admin.get("/settings?tab=filamente").data.decode()
 with A.app.test_request_context():
     assert A.money(12.5) == "12,50 SAR"
@@ -1596,7 +1596,7 @@ assert admin.post("/settings/currency", data={"currency": "PLN"}).status_code ==
 assert sql("SELECT price_kg, bambuddy_price_currency FROM filaments WHERE name = 'PC'")[0] == (1260, "EUR")
 with A.db() as con:
     assert A.estimate(con, {"volume": 100, "filament": "PC", "qty": 1})[1] is None
-assert 'value="PLN" selected' in admin.get("/settings?tab=werkstatt").data.decode()
+assert 'value="PLN" selected' in admin.get("/settings?tab=werkstatt&sub=preise").data.decode()
 assert admin.post(sync_path, data={"minutes": "0", "price_rule": "median"}).status_code == 302
 A.fetch_spools = lambda *_: [
     {"material": "HIPS", "cost_per_kg": 3.06},
@@ -2118,6 +2118,34 @@ with patch.object(A.moonraker, "upload", side_effect=read_sent) as uploaded, pat
 rows = gcode_rows()
 assert rows[0][4] == "1=1A,2=1D" and rows[1][4] == "1=ext" and rows[0][5] and rows[1][5], "Zuordnung je Datei gemerkt"
 assert all(os.path.exists(os.path.join(A.MODELS, r[1])) for r in rows), "hinterlegte G-codes bleiben nach dem Senden"
+
+
+# „Gedruckt“ je Datei: der Drucker hakt ab, von Hand zurücknehmen bleibt bestehen
+def printed():
+    return [r[0] for r in sql("SELECT printed FROM gcodes WHERE link_id = ? ORDER BY id", k2_id)]
+
+
+def finished():
+    state = {"configured": True, "ok": True, "state": "complete", "filename": f"auftrag-{k2_id}-platte_2.gcode",
+             "progress": 1, "percent": 100, "error": ""}
+    with patch.object(A.moonraker, "cached_status", return_value=state), patch.object(A.camera, "fetch", return_value=b""), \
+            patch.object(A.creality, "videos", return_value=[]):
+        A.capture_due()
+
+
+with A.db() as con:
+    assert A.k2_printers(con), "Drucker ist hinterlegt"
+assert printed() == [None, None]
+finished()
+assert printed()[0] is None and printed()[1], "nur die fertig gemeldete Datei"
+assert "1 von 2 gedruckt" in admin.get(f"/entry/{k2_id}").data.decode()
+toggle = f"/entry/{k2_id}/gcode/{g2}/printed"
+assert anna.post(toggle, data={"done": "1"}).status_code == 403
+assert admin.post(toggle, data={"done": "0"}).status_code == 302
+finished()
+assert printed()[1] == "", "zurückgenommen bleibt zurückgenommen"
+assert admin.post(f"/entry/{k2_id}/gcode/{g1}/printed", data={"done": "1"}).status_code == 302 and printed()[0]
+assert admin.post(f"/entry/{k2_id}/gcode/999/printed", data={"done": "1"}).status_code == 404
 with patch.object(A.moonraker, "cached_status", return_value={
         "configured": True, "ok": True, "state": "standby", "filename": "", "progress": 0, "percent": 0, "error": ""}),         patch.object(A.creality, "cached_slots", return_value=CFS):
     page = admin.get(f"/entry/{k2_id}").data.decode()
@@ -2512,3 +2540,84 @@ assert sql("SELECT paid FROM links WHERE id = ?", tick) == [(1,)]
 admin.post("/settings/pay", data={"pay_mode": "", "pay_markup": "30"})
 sql("UPDATE users SET prepay = 0 WHERE id = ?", ben_uid)
 print("Zuteilen ok")
+
+# Demo-Modus: nur Aufträge bearbeiten, alles, was nach außen geht oder Einstellungen ändert, ist gesperrt
+A.DEMO = True
+try:
+    for path in ("/settings/ntfy", "/settings/printer", "/settings/previews", "/settings/backup/download", "/me",
+                 "/users/invite", "/forgot", "/settings/bambuddy/import", "/settings/legal"):
+        assert admin.post(path, data={}).status_code == 403, path
+    assert b"Demo" in admin.get("/").data
+    assert admin.post("/orders", data={"url": "https://example.org/x"}).status_code == 400   # Link-Vorschau holt fremde Seiten
+    assert admin.post("/settings/look", data={"design": "werkstatt"}).status_code != 403
+    login_page = client().get("/")
+    assert login_page.status_code == 200 and b"demo1234" in login_page.data and "Demo: Hier kannst" not in login_page.get_data(as_text=True)   # kein Hinweis im Anmelde-Layout
+    os.environ["DEMO_LEGAL_URL"] = "https://example.org/ppi/"
+    r = client().get("/impressum")
+    assert (r.status_code, r.headers["Location"]) == (302, "https://example.org/ppi/impressum.php")
+    assert client().get("/datenschutz").headers["Location"].endswith("/datenschutz.php")
+finally:
+    A.DEMO = False
+    os.environ.pop("DEMO_LEGAL_URL", None)
+assert client().get("/impressum").status_code == 200
+assert admin.post("/settings/printer", data={}).status_code != 403
+print("Demo-Modus ok")
+
+# „So funktioniert's“, Begrüßung und Startkarte
+guest = client()
+page = guest.get("/hilfe").data.decode()
+assert "PLA oder PETG?" in page and "tab=regeln" not in page
+assert "PLA or PETG?" in guest.get("/hilfe", headers={"Accept-Language": "en"}).data.decode()
+assert anna.post("/settings/help", data={"hello_text": "x"}).status_code == 403
+std = A.i18n.help_template("de").replace("\n", "\r\n")
+assert admin.post("/settings/help", data={"hello_text": "Hallo Nachbarn <b>", "help_text": std,
+                                          "house_rules": "Abholung\r\nBei mir an der Tür."}).status_code == 302
+assert sql("SELECT value FROM settings WHERE key = 'help_text'")[0][0] == "", "Standardtext bleibt übersetzbar"
+assert "Hallo Nachbarn &lt;b&gt;" in client().get("/").data.decode()
+assert "tab=regeln" in guest.get("/hilfe").data.decode()
+page = guest.get("/hilfe?tab=regeln").data.decode()
+assert "<h3>Abholung</h3>" in page and "Bei mir an der Tür." in page and "PLA oder PETG?" not in page
+admin.post("/settings/help", data={"printer_text": "Mein Gerät\r\nEin K2.", "house_rules": "x"})
+sql("INSERT INTO filaments (name) VALUES ('Testplast')")
+fid = sql("SELECT id FROM filaments WHERE name = 'Testplast'")[0][0]
+sql("INSERT INTO colors (filament_id, name, hex, empty) VALUES (?, 'Testgrün', '#00FF00', 0)", fid)
+sql("INSERT INTO colors (filament_id, name, hex, empty) VALUES (?, 'Leerrot', '#FF0000', 1)", fid)
+for c in (guest, admin):
+    page = c.get("/hilfe?tab=drucker").data.decode()
+    assert "Mein Gerät" in page and "Testgrün" in page and "Leerrot" not in page, "nur Vorrätiges"
+assert guest.get("/hilfe?tab=quatsch").status_code == 200
+assert A.spec_rows("Temperatur\nDüse: bis 300 °C\n\nhttps://e.org/x\n<b>: <i>") == [
+    ("Temperatur", None), ("Düse", "bis 300 °C"), ("https://e.org/x", None), ("<b>", "<i>")]
+admin.post("/settings/help", data={"printer_specs": "Düse: <i>0,4</i>", "house_rules": "x"})
+page = guest.get("/hilfe?tab=drucker").data.decode()
+assert '<th scope="row">Düse</th><td>&lt;i&gt;0,4&lt;/i&gt;</td>' in page and "Mein Gerät" not in page
+admin.post("/settings/help", data={"printer_text": "Mein Gerät\r\nEin K2.", "house_rules": "x"})
+sql("DELETE FROM colors WHERE filament_id = ?", fid)
+sql("DELETE FROM filaments WHERE id = ?", fid)
+admin.post("/settings/help", data={"help_text": "Nur mein Tipp"})
+page = guest.get("/hilfe").data.decode()
+assert "Nur mein Tipp" in page and "PLA oder PETG?" not in page
+assert "Hallo Nachbarn" not in client().get("/").data.decode()
+assert "Nur mein Tipp" in admin.get("/settings?tab=werkstatt&sub=hilfe").data.decode()
+# zweite Reiterreihe: jeder Reiter zeigt nur seine Karten, Speichern führt zurück dorthin
+for sub, here, not_here in (("allgemein", 'name="shop_name"', 'name="help_text"'), ("hilfe", 'name="help_text"', 'name="currency"'),
+                            ("preise", 'name="currency"', 'name="backup"'), ("sicherung", 'name="backup"', 'name="shop_name"')):
+    page = admin.get(f"/settings?tab=werkstatt&sub={sub}").data.decode()
+    assert here in page and not_here not in page, sub
+assert 'name="shop_name"' in admin.get("/settings?tab=werkstatt&sub=quatsch").data.decode()
+assert admin.post("/settings/help", data={"help_text": "Nur mein Tipp"}).headers["Location"].endswith("tab=werkstatt&sub=hilfe#hilfe-texte")
+admin.post("/users/invite")
+neu = client()
+neu.post(f"/invite/{token()}", data={"name": "neuling", "password": "neulingpasswort"})
+assert "In drei Schritten zum ersten Druck" in neu.get("/").data.decode()
+link = '<a href="https://example.org/a_(b)" target="_blank" rel="noopener noreferrer">'
+assert str(A.links("Siehe [Meine <Seite>](https://example.org/a_(b)).")) == f"Siehe {link}Meine &lt;Seite&gt;</a>."
+assert str(A.links("(https://example.org/a_(b)).")) == f"({link}https://example.org/a_(b)</a>)."
+for bad in ("[x](javascript:alert(1))", "<a href=x>", 'https://e.org/"onmouseover="x'):
+    html = str(A.links(bad))
+    assert "javascript:alert" not in html.split("href=")[-1] or "<a" not in html, html
+    assert "<a href=x" not in html and '"onmouseover="' not in html, html
+admin.post("/settings/help", data={"hello_text": "Mehr: https://example.org/x.", "house_rules": "[Karte](https://example.org/k)"})
+assert 'href="https://example.org/x"' in client().get("/").data.decode()
+assert 'href="https://example.org/k"' in guest.get("/hilfe?tab=regeln").data.decode()
+print("Hilfe ok")

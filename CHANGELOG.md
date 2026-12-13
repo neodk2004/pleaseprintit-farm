@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.1.0] – 2026-12-13
+
+Based on PleasePrintit 1.17.0.
+
+### Added
+- “How it works”: a help page for beginners, readable without signing in, with the tabs FAQ, House rules and The printer (your own text, a table of technical data, largest print size, filaments in stock). Edit the texts under **Settings → Workshop**. The idea comes from elpatron68’s onboarding site, thank you!
+- A start card for new friends and your own welcome text on the sign-in page.
+- G-code “printed”: tick off each file by hand; when its printer reports “complete” through Moonraker, this happens by itself.
+- Demo mode (`DEMO=1`) for a public showcase with locked settings, mail, links and new accounts.
+
+### Changed
+- The G-code list is compact and collapsible. Thanks to elpatron68 for the suggestion and the template.
+- “Workshop” in the settings has a second row of tabs.
+- Headings use “--” instead of the middle dot.
+
 ## [1.0.0] – 2026-12-12
 
 First stable release. The beta is over: the feature set of 0.1.0-beta.11 is unchanged, based on PleasePrintit 1.16.0.

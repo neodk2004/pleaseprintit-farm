@@ -29,6 +29,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 from PIL import Image
 from flask import Flask, abort, g, has_request_context, redirect, render_template, request, send_file, send_from_directory, session, url_for
+from markupsafe import Markup, escape
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -54,6 +55,13 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=30 * 24 * 3600,
                   MAX_CONTENT_LENGTH=MAX_MODEL + 1_000_000)
 ADMIN_PASSWORD = os.environ["ADMIN_PASSWORD"]
+# Öffentliche Demo (DEMO=1): nur Aufträge ansehen und bearbeiten, alles andere ist gesperrt (kein Mailversand, keine
+# fremden Server, keine Einstellungen, keine neuen Konten). Die Daten setzt der Betreiber regelmäßig zurück.
+DEMO = os.environ.get("DEMO") == "1"
+DEMO_POST = {"login", "logout", "set_lang", "create_order", "set_status", "add_comment", "save_note", "cancel_order",
+             "resubmit", "repeat", "edit_order", "archive", "save_look"}
+if DEMO:
+    app.config["MAX_CONTENT_LENGTH"] = 8_000_000
 DB = os.environ.get("DB_PATH", "/data/app.db")
 IMAGES = os.path.join(os.path.dirname(DB), "images")
 MODELS = os.path.join(os.path.dirname(DB), "models")
@@ -203,6 +211,9 @@ def db():
         con.execute("INSERT INTO gcodes (link_id, file, name, tools, slots) "
                     "SELECT id, gcode, gcode_name, gcode_tools, print_slots FROM links WHERE gcode IS NOT NULL "
                     "AND id NOT IN (SELECT link_id FROM gcodes)")
+    # printed: Zeitpunkt „gedruckt“; NULL = offen; '' = von Hand zurückgenommen (der Drucker hakt dann nicht neu ab)
+    if "printed" not in {r[1] for r in con.execute("PRAGMA table_info(gcodes)")}:
+        con.execute("ALTER TABLE gcodes ADD COLUMN printed TEXT")
     return con
 
 
@@ -801,14 +812,14 @@ def parse_mm(v):
         abort(400)
 
 
-def filament_options(con):
+def filament_options(con, empty=None):
     """[(filament, [(wert, farbname, hex, niedriger Bestand), …]), …]; Random immer zuerst."""
     out = []
     for f in con.execute("SELECT * FROM filaments ORDER BY name").fetchall():
         colors = con.execute("SELECT * FROM colors WHERE filament_id = ? AND (empty = 0 OR ?) "
                              "AND bambuddy_stock IS NOT 'shadowed' "
                              "AND (bambuddy_stock IS NOT 'missing' OR spoolman_has_stock) ORDER BY name",
-                             (f["id"], g.admin)).fetchall()
+                             (f["id"], g.admin if empty is None else empty)).fetchall()
         out.append((f, [(f"r:{f['id']}", RANDOM, None, False)] +
                     [(f"c:{c['id']}", c["name"], c["hex"], c["bambuddy_stock"] == "low" and not c["empty"]) for c in colors]))
     return out
@@ -870,7 +881,7 @@ def limit_error(con, new_bytes=0):
     open_count, used = con.execute(
         "SELECT SUM(status IN ('neu', 'geplant')), COALESCE(SUM(size), 0) FROM links WHERE user_id = ?",
         (uid,)).fetchone()
-    limit = int(setting(con, "max_open", MAX_OPEN)) or MAX_OPEN   # 0/leer = Standard
+    limit = 10 if DEMO else int(setting(con, "max_open", MAX_OPEN)) or MAX_OPEN   # 0/leer = Standard
     if (open_count or 0) >= limit:
         return _("Du hast schon {n} offene Aufträge. Warte, bis welche gedruckt sind.", n=limit)
     if used + new_bytes > MAX_STORAGE:
@@ -884,14 +895,14 @@ MAX_VOLUME = 1_000_000   # cm³ = 1 m³; mehr kann kein Hobbydrucker
 
 # --- Anmeldung und Rechte -------------------------------------------------
 
-PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file"}
+PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "help_page", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file"}
 PAGES = {"entry", "new", "profile", "users", "settings", "stats_page"}   # ohne Anmeldung → Login, danach zurück
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ADMIN_ONLY = {"printer_image", "save_previews", "save_currency", "save_cost_estimate", "save_print_time", "save_look", "set_status", "attach_model", "price_parts", "delete_part", "users", "create_invite", "toggle_user", "settings", "save_bed",
               "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
-              "save_legal", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
+              "save_legal", "save_help", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
               "save_k2_printer", "test_printer", "start_print",
-              "save_bambuddy", "save_bambuddy_sync", "import_bambuddy", "save_spoolman", "save_spoolman_sync", "import_spoolman", "download_backup", "restore_backup", "assign_order", "save_gcode", "delete_gcode", "download_gcode", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
+              "save_bambuddy", "save_bambuddy_sync", "import_bambuddy", "save_spoolman", "save_spoolman_sync", "import_spoolman", "download_backup", "restore_backup", "assign_order", "save_gcode", "delete_gcode", "download_gcode", "mark_gcode", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
               "add_printer", "save_printer", "delete_printer", "assign_printer",
               "save_assign", "save_printer_colors"}
 # Ablehnungsgründe: kurz für die Werkstatt (wird gespeichert) → ausformuliert für den Freund (Seite + Mail)
@@ -1053,6 +1064,8 @@ def load_user():
     if not LOCAL_LOGIN and (request.endpoint in {"login", "forgot", "reset", "create_reset", "oidc_unlink"}
                             or (request.endpoint == "invite" and request.method == "POST")):
         abort(403)
+    if DEMO and request.method == "POST" and request.endpoint not in DEMO_POST:
+        abort(403, _("In der Demo gesperrt."))
     if request.endpoint not in PUBLIC and not (g.admin or g.user):
         if request.method == "GET" and request.endpoint in PAGES:   # z. B. Link aus einer Status-Mail
             return redirect(url_for("index", next=request.full_path.rstrip("?")))
@@ -1160,6 +1173,12 @@ def logo_png(color):
     return buf.getvalue()
 
 
+def hello_text():
+    """Begrüßung der Werkstatt auf der Anmeldeseite; leer = nichts anzeigen."""
+    with db() as con:
+        return text_setting(con, "hello_text")
+
+
 def build_mail(to, subject, text, html_with_cid):
     """Mail im Aussehen der Werkstatt: Logo in der Akzentfarbe, Werkstattname als Absendername."""
     design, shop = look()
@@ -1176,7 +1195,7 @@ def helpers():
             "reason_text": reason_text, "reason_short": reason_short, "_": _, "status_label": status_label,
             "color_name": color_name, "num": num, "dec": dec, "money": money, "PRINTED": PRINTED, "cur": cur, "cur_code": cur_code, "currencies": CURRENCIES, "languages": i18n.LANGS,
             "js_texts": lambda: i18n.js_texts(g.lang), "saved_slot": saved_slot, "has_way": has_way, "friends_ntfy": friends_server,
-            "year": time.localtime().tm_year, "public": public, "max_qty": MAX_QTY, "edition": EDITION, "sso": OIDC_NAME if OIDC_ISSUER else "", "link_key": link_key,
+            "demo": DEMO, "hello_text": hello_text, "year": time.localtime().tm_year, "public": public, "max_qty": MAX_QTY, "edition": EDITION, "sso": OIDC_NAME if OIDC_ISSUER else "", "link_key": link_key,
             "local_login": LOCAL_LOGIN, "oidc_auto_create_users": bool(OIDC_ISSUER and OIDC_AUTO_CREATE_USERS)}}
 
 
@@ -1544,6 +1563,8 @@ def create_order():
     title = request.form.get("title", "").strip()[:200]
     if has_file == bool(url):
         return new_page(_("Bitte entweder einen Link oder eine 3D-Datei angeben."), 400)
+    if DEMO and url:
+        return new_page(_("In der Demo bitte eine 3D-Datei hochladen, Links sind gesperrt."), 400)
     # nur http/https, damit kein "javascript:"-Link gespeichert werden kann
     if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
         return new_page(_("Bitte einen Link mit http:// oder https:// eingeben."), 400)
@@ -2358,7 +2379,7 @@ def save_gcode(link_id):
                         (link_id, file, original, json.dumps(found), prev[-1]["slots"] if prev else None))
     for name in old:
         drop_gcode(name)
-    return redirect(url_for("entry", link_id=link_id) + "#gcode")
+    return redirect(url_for("entry", link_id=link_id, gc=1) + "#gcode")
 
 
 def gcode_row(con, link_id, gcode_id):
@@ -2375,7 +2396,17 @@ def delete_gcode(link_id, gcode_id):
         old = gcode_row(con, link_id, gcode_id)["file"]
         con.execute("DELETE FROM gcodes WHERE id = ?", (gcode_id,))
     drop_gcode(old)
-    return redirect(url_for("entry", link_id=link_id) + "#gcode")
+    return redirect(url_for("entry", link_id=link_id, gc=1) + "#gcode")
+
+
+@app.post("/entry/<int:link_id>/gcode/<int:gcode_id>/printed")
+def mark_gcode(link_id, gcode_id):
+    """„Gedruckt“ je Datei von Hand setzen oder zurücknehmen."""
+    with db() as con:
+        gcode_row(con, link_id, gcode_id)
+        con.execute("UPDATE gcodes SET printed = ? WHERE id = ?",
+                    (now(con) if request.form.get("done") == "1" else "", gcode_id))
+    return redirect(url_for("entry", link_id=link_id, gc=1) + "#gcode")
 
 
 @app.get("/entry/<int:link_id>/gcode/<int:gcode_id>")
@@ -2428,7 +2459,7 @@ def send_print(link_id, base, key, name, path, tools, pid, gcode_id=None):
         con.execute("UPDATE links SET print_file = ?, print_slots = ?, printer_id = COALESCE(printer_id, ?) WHERE id = ?",
                     (name, slot_text(chosen), pid, link_id))
         if gcode_id:
-            con.execute("UPDATE gcodes SET slots = ?, sent = ? WHERE id = ?", (slot_text(chosen), now(con), gcode_id))
+            con.execute("UPDATE gcodes SET slots = ?, sent = ?, printed = NULLIF(printed, '') WHERE id = ?", (slot_text(chosen), now(con), gcode_id))
     return redirect(url_for("entry", link_id=link_id, druck="gestartet"))
 
 
@@ -2495,6 +2526,10 @@ def _capture_from(url, printer, key):
     with db() as con:
         row = con.execute("SELECT id, COALESCE(photo, '') = '' AS photo, COALESCE(video, '') = '' AS video "
                           "FROM links WHERE print_file = ? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
+        # ponytail: beginnt der nächste Druck innerhalb von 15 s, fehlt der Haken; dann von Hand setzen
+        for gc in gcodes_of(con, row["id"]) if row else []:
+            if gc["sent"] and gc["printed"] is None and moonraker.gcode_name(row["id"], gc["name"]) == name:
+                con.execute("UPDATE gcodes SET printed = ? WHERE id = ?", (now(con), gc["id"]))
     if not row or not ((url and row["photo"]) or row["video"]):
         return
     CAPTURE_TRIES[name] = CAPTURE_TRIES.get(name, 0) + 1
@@ -2919,7 +2954,7 @@ def save_pay():
         put_setting(con, "pay_markup", str(markup))
         for (uid,) in con.execute("SELECT id FROM users WHERE prepay = 1").fetchall():
             settle_all(con, uid)
-    return redirect(url_for("settings", tab="werkstatt"))
+    return redirect(url_for("settings", tab="werkstatt", sub="preise"))
 
 
 # --- Freunde verwalten (nur Administrator) -----------------------------------
@@ -3050,7 +3085,12 @@ def settings():
     return settings_page(tab if tab in ("drucker", "filamente", "werkstatt", "meldungen", "verbindungen", "rechtliches") else "drucker")
 
 
+WORKSHOP_TABS = ("allgemein", "hilfe", "preise", "sicherung")   # zweite Reiterreihe unter „Werkstatt“
+
+
 def settings_page(tab, **extra):
+    sub = extra.pop("sub", None) or request.args.get("sub")
+    extra["sub"] = sub if sub in WORKSHOP_TABS else WORKSHOP_TABS[0]
     with db() as con:
         options = filament_options(con)
         have = {f["name"].lower() for f, _c in options}
@@ -3070,6 +3110,9 @@ def settings_page(tab, **extra):
                                advanced_limits={key: spec[1] for key, spec in ADVANCED_PRICING.items()},
                                mail_on=mail.configured(), prev_state={k: secret_state(con, k)[1] for k in PREVIEW_KEYS}, slicers=SLICERS, chosen=chosen_slicers(con),
                                datenschutz=text_setting(con, "datenschutz"),
+                               hello=text_setting(con, "hello_text"), house_rules=text_setting(con, "house_rules"),
+                               help_text=text_setting(con, "help_text") or i18n.help_template(g.lang),
+                               printer_text=text_setting(con, "printer_text"), printer_specs=text_setting(con, "printer_specs"),
                                ntfy_url=text_setting(con, "ntfy_url"), ntfy_friends=text_setting(con, "ntfy_friends"), ntfy_mute=text_setting(con, "ntfy_mute"),
                                ntfy_token=secret_state(con, "NTFY_TOKEN")[1],
                                makerworld_api=text_setting(con, "makerworld_api"),
@@ -3167,7 +3210,7 @@ def restore_backup():
         backup.copy_db(os.path.join(tmp, "app.db"), DB)
     with db() as con:   # db() ergänzt dabei fehlende Spalten einer älteren Sicherung
         put_setting(con, "session_epoch", secrets.token_hex(8))
-    return settings_page("werkstatt", restored=True)
+    return settings_page("werkstatt", sub="sicherung", restored=True)
 
 
 # --- Impressum und Datenschutz (öffentlich; die Werkstatt pflegt beides in den Einstellungen) ---
@@ -3218,6 +3261,8 @@ def privacy_extra(con, lang):
 
 @app.get("/<any(impressum, datenschutz):page>")
 def legal(page):
+    if DEMO and (base := os.environ.get("DEMO_LEGAL_URL", "").rstrip("/")):   # Demo: Impressum und Datenschutz der Webseite
+        return redirect(f"{base}/{page}.php")
     with db() as con:
         if page == "impressum":
             data = impressum_data(con)
@@ -3226,6 +3271,86 @@ def legal(page):
             text = text_setting(con, "datenschutz")
             ctx = {"text": f"{text}\n\n{privacy_extra(con, g.lang)}".strip() if text else ""}
     return render_template("legal.html", title=_(page.capitalize()), page=page, **ctx)
+
+
+# --- „So funktioniert's“ (öffentlich, damit auch Eingeladene ohne Konto es lesen können) ---
+
+# [Text](https://…) oder eine nackte Adresse; nur http/https, Klammern in der Adresse nur paarweise
+_URL = r"https?://(?:[^\s()<>\[\]\"]|\([^\s()<>]*\))+"
+LINK_RE = re.compile(rf"\[([^\]\n]+)\]\(({_URL})\)|({_URL})")
+
+
+@app.template_filter("links")
+def links(text):
+    """Werkstatt-Texte mit anklickbaren Links. Alles andere bleibt Text: Markup() % maskiert jeden Wert."""
+    out, pos = [], 0
+    for m in LINK_RE.finditer(text):
+        label, url, bare = m.groups()
+        end = m.end()
+        if bare:
+            url = label = bare.rstrip(".,;:!?'")   # Satzzeichen gehören nicht zur Adresse
+            end = m.start() + len(url)
+        out.append(escape(text[pos:m.start()]))
+        out.append(Markup('<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>') % (url, label))
+        pos = end
+    out.append(escape(text[pos:]))
+    return Markup("").join(out)
+
+
+def text_blocks(text):
+    """Leerzeile = neuer Abschnitt, erste Zeile = Überschrift. Ein einzeiliger Abschnitt ist nur Text."""
+    blocks = []
+    for part in re.split(r"\n\s*\n", text.strip()):
+        head, _sep, body = part.partition("\n")
+        if part:
+            blocks.append((head, body) if body else ("", head))
+    return blocks
+
+
+def spec_rows(text):
+    """Eine Zeile „Name: Wert“ je Tabellenzeile; ohne Doppelpunkt ist die Zeile eine Zwischenüberschrift."""
+    rows = []
+    for line in text.splitlines():
+        if line := line.strip():
+            name, *value = re.split(r":(?!//)", line, maxsplit=1)   # das „://“ einer Adresse trennt nicht
+            rows.append((name.strip(), value[0].strip() if value else None))
+    return rows
+
+
+@app.get("/hilfe")
+def help_page():
+    with db() as con:
+        own, rules = text_setting(con, "help_text"), text_setting(con, "house_rules")
+        printer, size = text_setting(con, "printer_text"), bed(con)
+        specs = spec_rows(text_setting(con, "printer_specs"))
+        # öffentliche Seite: nur vorrätige Farben, auch wenn die Werkstatt selbst schaut
+        stock = [(f["name"], [c for c in colors[1:]]) for f, colors in filament_options(con, empty=False)]
+    stock = [(name, colors) for name, colors in stock if colors]
+    tabs = [("faq", _("FAQ"))]
+    if rules:
+        tabs.append(("regeln", _("Hausregeln")))
+    if printer or specs or stock or any(size):
+        tabs.append(("drucker", _("Der Drucker")))
+    tab = request.args.get("tab")
+    return render_template("help.html", tabs=tabs, tab=tab if tab in dict(tabs) else "faq",
+                           tips=text_blocks(own or i18n.help_template(g.lang)), rules=text_blocks(rules),
+                           printer=text_blocks(printer), specs=specs, stock=stock, bed=size)
+
+
+@app.post("/settings/help")
+def save_help():
+    def field(key, limit):
+        return request.form.get(key, "").replace("\r\n", "\n").strip()[:limit]
+
+    tips = field("help_text", 6000)
+    with db() as con:
+        put_setting(con, "hello_text", field("hello_text", 600))
+        # unveränderter Standardtext wird nicht gespeichert: er bleibt so in jeder Sprache übersetzt
+        put_setting(con, "help_text", "" if tips in {t.strip() for t in i18n.HELP_TEMPLATES.values()} else tips)
+        put_setting(con, "house_rules", field("house_rules", 6000))
+        put_setting(con, "printer_text", field("printer_text", 6000))
+        put_setting(con, "printer_specs", field("printer_specs", 3000))
+    return redirect(url_for("settings", tab="werkstatt", sub="hilfe") + "#hilfe-texte")
 
 
 @app.get("/robots.txt")
@@ -3262,7 +3387,7 @@ def save_tip():
         abort(400, _("Bitte eine vollständige Adresse mit https:// eintragen, z. B. https://paypal.me/deinname."))
     with db() as con:
         put_setting(con, "tip_url", url)
-    return redirect(url_for("settings", tab="werkstatt"))
+    return redirect(url_for("settings", tab="werkstatt", sub="preise"))
 
 
 @app.post("/settings/bed")
@@ -3293,7 +3418,7 @@ def save_currency():
                         "WHERE bambuddy_price = 1 AND bambuddy_price_currency IS NULL", (previous,))
             put_setting(con, "bambuddy_last_attempt", 0)
         put_setting(con, "currency", c)
-    return redirect(url_for("settings", tab="werkstatt"))
+    return redirect(url_for("settings", tab="werkstatt", sub="preise"))
 
 
 @app.post("/settings/cost-estimate")
@@ -3313,7 +3438,7 @@ def save_cost_estimate():
             if value is not None and not Decimal(str(value)).is_finite():
                 abort(400, _("Bitte eine Zahl eingeben."))
             put_setting(con, key, default if value is None else value)
-    return redirect(url_for("settings", tab="werkstatt") + "#cost-estimate")
+    return redirect(url_for("settings", tab="werkstatt", sub="preise") + "#cost-estimate")
 
 
 @app.post("/settings/look")
@@ -3324,7 +3449,7 @@ def save_look():
     with db() as con:
         put_setting(con, "design", d)
         put_setting(con, "shop_name", " ".join(request.form.get("shop_name", "").split())[:SHOP_NAME_MAX])
-    return redirect(url_for("settings", tab="werkstatt"))
+    return redirect(url_for("settings", tab="werkstatt", sub="allgemein"))
 
 
 # --- Bambuddy (optional): Filamente, Farben und Kilopreise übernehmen --------
