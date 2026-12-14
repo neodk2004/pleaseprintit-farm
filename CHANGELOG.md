@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2] – 2026-12-14
+
+Based on PleasePrintit 1.17.2.
+
+### Changed
+- G-code “printed”: the tick is now visible in front of each file, even while the row is collapsed.
+
 ## [1.1.1] – 2026-12-13
 
 Based on PleasePrintit 1.17.1.

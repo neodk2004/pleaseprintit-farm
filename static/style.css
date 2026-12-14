@@ -773,7 +773,8 @@ label.opt input{flex:none;margin:.2em 0 0}
 .gc-box>summary,.gc-more>summary{cursor:pointer;font-weight:600;font-size:.9rem;padding:.4rem 0}
 .gc-more>summary{display:flex;align-items:center;gap:.4rem;color:var(--ink-2)}
 .gc-more .hint{margin:.4rem 0}
-.gc-row{padding:.35rem 0;border-top:1px solid var(--line)}
+.gc-row{display:flex;align-items:flex-start;gap:.6rem;padding:.35rem 0;border-top:1px solid var(--line)}
+.gc-item{flex:1;min-width:0}
 .gc-file{cursor:pointer;padding:.15rem 0}
 .gc-file .hint{display:inline-flex;align-items:center;gap:.25rem;margin-left:.6rem;vertical-align:middle}
 .gc-body{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.4rem .75rem;padding:.4rem 0 .25rem}

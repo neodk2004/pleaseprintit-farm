@@ -250,6 +250,7 @@
       {% for gc in gcodes %}
       <form class="gc-row{% if sendable %} gcode-send{% endif %}{% if gc.printed %} is-printed{% endif %}" method="post" action="{% if sendable %}{{ url_for('start_print', link_id=e.id) }}{% else %}{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}{% endif %}">
         <input type="hidden" name="gcode_id" value="{{ gc.id }}">
+        <button class="btn btn-icon gc-done" name="done" value="{{ '0' if gc.printed else '1' }}" formaction="{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate aria-pressed="{{ 'true' if gc.printed else 'false' }}" title="{{ _('Gedruckt') }}" aria-label="{{ _('Gedruckt') }}: {{ gc.name }}">{{ icon('check') }}</button>
         <details class="gc-item"{% if gcodes|length == 1 %} open{% endif %}>
         <summary class="gc-file"><span class="mono">{{ gc.name }}</span>
           {% if gc.printed %}<span class="hint gc-badge">{{ icon('check') }}{{ _('Gedruckt: {when}', when=gc.printed) }}</span>
@@ -258,7 +259,6 @@
         {% if sendable and cfs and cfs.ok %}<div class="gc-slots">{{ slot_rows(gc.tools, gc, 'slots', cfs.slots, e.color_hex) }}</div>{% endif %}
         <div class="gc-act">
           {% if sendable and (not cfs or cfs.ok) %}<button class="btn btn-icon btn-soft" title="{{ _('An den Drucker senden') }}" aria-label="{{ _('An den Drucker senden') }}: {{ gc.name }}">{{ icon('go') }}</button>{% endif %}
-          <button class="btn btn-icon gc-done" name="done" value="{{ '0' if gc.printed else '1' }}" formaction="{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate aria-pressed="{{ 'true' if gc.printed else 'false' }}" title="{{ _('Gedruckt') }}" aria-label="{{ _('Gedruckt') }}: {{ gc.name }}">{{ icon('check') }}</button>
           <a class="btn btn-icon" href="{{ url_for('download_gcode', link_id=e.id, gcode_id=gc.id) }}" title="{{ _('Herunterladen') }}" aria-label="{{ _('Herunterladen') }}: {{ gc.name }}">{{ icon('download') }}</a>
           <button class="btn btn-icon" formaction="{{ url_for('delete_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate title="{{ _('G-code entfernen') }}" aria-label="{{ _('G-code entfernen') }}: {{ gc.name }}">{{ icon('trash') }}</button>
         </div>
