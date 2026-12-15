@@ -1076,7 +1076,7 @@ def load_user():
         abort(403)
     if request.endpoint in ADMIN_ONLY and not g.admin:
         abort(403)
-    if request.method == "POST" and (g.admin or g.user or request.endpoint == "login") and not app.config.get("CSRF_OFF"):
+    if request.method == "POST" and not app.config.get("CSRF_OFF"):   # auch anonym: Einladung, Reset und Anmeldung melden an
         sent = request.form.get("_csrf") or request.headers.get("X-CSRF", "")
         token = session.get("csrf", "")
         if not sent or not token or not same(sent, token):

@@ -38,6 +38,13 @@ def test_csrf_bei_anmeldung():
         assert c.post("/login", data={"name": "admin", "password": "adminpw", "_csrf": tok}).status_code == 302
         with c.session_transaction() as s:
             assert s.get("admin") and s.get("csrf") and s["csrf"] != tok
+        # Einladung und Reset melden ebenfalls an: ohne Token kein Login fremder Konten
+        anon = client()
+        assert anon.post("/invite/abcdefgh", data={"name": "x", "password": "12345678"}).status_code == 400
+        assert anon.post("/reset/abcdefgh", data={"password": "12345678"}).status_code == 400
+        page = anon.get("/forgot").get_data(as_text=True)
+        tok = re.search(r'name="_csrf" value="([^"]+)"', page)[1]
+        assert anon.post("/invite/abcdefgh", data={"_csrf": tok}).status_code == 404
 
 
 def test_csrf_nach_anmeldung():
