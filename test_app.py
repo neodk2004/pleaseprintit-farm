@@ -157,6 +157,31 @@ A.app.config["SESSION_COOKIE_SECURE"] = True
 assert "max-age" in admin.get("/").headers["Strict-Transport-Security"]
 A.app.config["SESSION_COOKIE_SECURE"] = False
 
+# Begleit-Header; das Symbol der Push-Nachricht darf auch die ntfy-Web-App (fremde Herkunft) laden
+h = admin.get("/").headers
+assert h["Cross-Origin-Opener-Policy"] == "same-origin-allow-popups"
+assert h["Cross-Origin-Resource-Policy"] == "same-origin"
+assert h["Permissions-Policy"] == "camera=(), geolocation=(), microphone=()"
+assert "Clear-Site-Data" not in h
+assert client().get("/static/icon-192.png").headers["Cross-Origin-Resource-Policy"] == "cross-origin"
+# Abmelden leert nur den Cache: "cookies" träfe auch Nachbar-Subdomains (SSO), "storage" die Hell/Dunkel-Wahl
+weg = client()
+login(weg, "admin", "adminpw")
+assert weg.post("/logout").headers["Clear-Site-Data"] == '"cache"'
+
+# Markup: jeder Knopf nennt seinen type, jedes Formular sein Ziel, die Suche steckt in <search>
+here = os.path.dirname(os.path.abspath(__file__))
+for name in os.listdir(os.path.join(here, "templates")):
+    with open(os.path.join(here, "templates", name), encoding="utf-8") as f:
+        src = f.read()
+    assert not re.search(r'<button(?! type="(?:submit|button)")', src), name
+    assert all(" action=" in tag for tag in re.findall(r"<form\b[^>]*>", src)), name
+assert '<search class="search">' in admin.get("/").data.decode()
+with open(os.path.join(here, "static", "drag.js"), encoding="utf-8") as f:
+    assert f.read().count("e.pointerId !== id") == 2, "Ziehen folgt nur dem eigenen Zeiger"
+with open(os.path.join(here, "static", "model.js"), encoding="utf-8") as f:
+    assert "dims.toSorted(" in f.read()
+
 # --- Filamente, Farben, Druckbereich --------------------------------------
 A.MAX_STORAGE, A.MAX_OPEN = 500 * 1024 * 1024, 100
 con = sqlite3.connect(A.DB)
@@ -491,6 +516,18 @@ photo = con.execute("SELECT photo FROM links WHERE id = ?", (q1,)).fetchone()[0]
 assert photo and ben.get(f"/img/{photo}").data == PNG and anon.get(f"/img/{photo}").status_code == 403
 admin.post(f"/entry/{q1}/photo", data={"photo": (io.BytesIO(PNG), "g.png")}, content_type="multipart/form-data")
 assert not os.path.exists(os.path.join(A.IMAGES, photo)), "altes Foto wird ersetzt, nicht liegen gelassen"
+# Das Foto reserviert seinen Platz: width/height wie im Browser gedreht (EXIF), ohne lesbares Bild ohne Angabe
+assert 'alt="Foto vom fertigen Druck"' in ben.get(f"/entry/{q1}").data.decode()
+assert 'width=' not in ben.get(f"/entry/{q1}").data.decode().split('alt="Foto vom fertigen Druck"')[0].rsplit("<img", 1)[1]
+from PIL import Image  # noqa: E402
+for fmt, turn, size in (("JPEG", 6, 'width="30" height="40"'), ("PNG", None, 'width="40" height="30"')):
+    buf, exif = io.BytesIO(), Image.Exif()
+    if turn:
+        exif[0x0112] = turn
+    Image.new("RGB", (40, 30)).save(buf, fmt, exif=exif)
+    buf.seek(0)
+    admin.post(f"/entry/{q1}/photo", data={"photo": (buf, "f." + fmt.lower())}, content_type="multipart/form-data")
+    assert size in ben.get(f"/entry/{q1}").data.decode(), (fmt, size)
 assert place(ben, q1) is not None and 'Nochmal drucken' not in ben.get(f"/entry/{q1}").data.decode()
 admin.post(f"/entry/{q1}/status", data={"status": "gedruckt"})
 att = [p for p in sent[-1].iter_attachments()]
@@ -2222,6 +2259,7 @@ with patch.object(A.moonraker, "cached_status", return_value=printer("printing",
     assert admin.get(f"/entry/{k2_id}/camera").headers["Cache-Control"] == "no-store"
     assert b'id="live"' in admin.get(f"/entry/{k2_id}").data
     assert b'id="live"' in anna.get(f"/entry/{k2_id}").data
+    assert re.search(rb'<img id="live" [^>]*width="1280" height="720"', anna.get(f"/entry/{k2_id}").data)
     assert ben.get(f"/entry/{k2_id}/camera").status_code == 404
 with patch.object(A.moonraker, "cached_status", return_value=printer("printing", "andere.gcode")), \
         patch.object(A.camera, "fetch", return_value=JPEG):
@@ -2286,6 +2324,8 @@ with patch.object(A.moonraker, "cached_status", return_value=printer("complete",
         patch.object(A.creality, "cached_slots", return_value={"ok": False, "slots": []}):
     page = admin.get(f"/entry/{k2_id}").data
     assert b"<video" in page and b"Zeitraffer" in page
+    video_tag = page.split(b"<video")[1].split(b">")[0]
+    assert b'width="1280" height="720"' in video_tag and f'poster="/img/{kept}"'.encode() in video_tag
     assert admin.get(f"/video/{video_name}").data == MP4
     assert anna.get(f"/video/{video_name}").data == MP4
     assert ben.get(f"/video/{video_name}").status_code == 404

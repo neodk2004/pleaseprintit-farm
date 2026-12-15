@@ -30,8 +30,8 @@
       <label>{{ axis|upper }} <span class="unit"><input type="number" name="bed_{{ axis }}" min="0" max="10000" step="0.1"
         value="{{ (v|round(1)|string).removesuffix('.0') if v else '' }}" inputmode="decimal" placeholder="–"> mm</span></label>
       {% endfor %}
-      <button class="btn btn-primary">{{ _('Speichern') }}</button>
-      {% if printers|length > 1 %}<button class="btn-link danger" formaction="{{ url_for('delete_printer', pid=p.id) }}">{{ icon('trash') }} {{ _('Drucker löschen') }}</button>{% endif %}
+      <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
+      {% if printers|length > 1 %}<button type="submit" class="btn-link danger" formaction="{{ url_for('delete_printer', pid=p.id) }}">{{ icon('trash') }} {{ _('Drucker löschen') }}</button>{% endif %}
     </div>
     <div class="row">
       <label>{{ _('Bild (optional)') }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp"></label>
@@ -58,8 +58,8 @@
         <input id="printer-key-{{ p.id }}" type="password" name="printer_key" maxlength="300" autocomplete="new-password"{% if ks == 'env' %} disabled{% endif %}>
         {% if ks in ('db', 'broken') %}<label><input type="checkbox" name="clear_printer_key" value="1"> {{ _('Entfernen') }}</label>{% endif %}</div>
       <div class="row" style="margin-top:var(--s3)">
-        <button class="btn btn-primary">{{ _('Speichern') }}</button>
-        <button class="btn" formaction="{{ url_for('test_printer', pid=p.id) }}">{{ _('Verbindung prüfen') }}</button>
+        <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
+        <button type="submit" class="btn" formaction="{{ url_for('test_printer', pid=p.id) }}">{{ _('Verbindung prüfen') }}</button>
       </div>
     </form>
   </details>
@@ -69,7 +69,7 @@
     <form method="post" action="{{ url_for('save_printer_colors', pid=p.id) }}">
       {% for f, colors in options %}<p class="row"><b>{{ f.name }}</b>
         {% for value, name, hex, low_stock in colors if hex %}<label class="chip"><input type="checkbox" name="color" value="{{ value[2:] }}"{% if value[2:]|int in loaded.get(p.id, []) %} checked{% endif %}> <span class="swatch" style="background:{{ hex }}"></span>{{ name }}</label>{% endfor %}</p>{% endfor %}
-      <button class="btn">{{ _('Farben speichern') }}</button>
+      <button type="submit" class="btn">{{ _('Farben speichern') }}</button>
     </form>
   </details>
   {% endif %}
@@ -79,7 +79,7 @@
     <span class="grow"><input name="name" maxlength="40" placeholder="{{ _('Name des Druckers') }}" aria-label="{{ _('Name des Druckers') }}"></span>
     {% for axis in ('x', 'y', 'z') %}<label>{{ axis|upper }} <span class="unit"><input type="number" name="bed_{{ axis }}" min="0" max="10000" step="0.1" inputmode="decimal" placeholder="–"> mm</span></label>{% endfor %}
     <label>{{ _('Bild (optional)') }} <input type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp"></label>
-    <button class="btn">{{ icon('plus') }}{{ _('Drucker hinzufügen') }}</button>
+    <button type="submit" class="btn">{{ icon('plus') }}{{ _('Drucker hinzufügen') }}</button>
   </form>
   {% else %}<p class="hint">{{ _('Höchstens {n} Drucker.', n=printer_max) }}</p>{% endif %}
 </section>
@@ -92,7 +92,7 @@
     <select name="assign_mode" aria-label="{{ _('Zuteilung') }}">
       {% for value, label in (('', _('Von Hand')), ('suggest', _('Vorschlag im Auftrag')), ('auto', _('Automatisch beim Einreichen'))) %}<option value="{{ value }}"{% if assign_mode == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 {% endif %}
@@ -103,7 +103,7 @@
   <form class="row" method="post" action="{{ url_for('save_bed') }}">
     <label style="max-width:14rem">{{ _('Materialanteil') }} <span class="unit"><input type="number" name="fill" min="1" max="100" step="1"
       value="{{ fill|round|int }}" inputmode="numeric"> %</span></label>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -119,7 +119,7 @@
   <form class="row" method="post" action="{{ url_for('save_bed') }}">
     <label style="max-width:14rem">{{ _('Archivieren nach') }} <span class="unit"><input type="number" name="archive_days" min="0" max="3650" step="1"
       value="{{ archive_days }}" inputmode="numeric"> {{ _('Tagen') }}</span></label>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -135,7 +135,7 @@
         ('zeitung', _('Zeitung: Serifen, Linien, Rot')), ('pop', _('Pop: dicke Rahmen, harte Schatten, Pink'))] %}
       <label class="pick"><input type="radio" name="design" value="{{ d }}"{% if d == design %} checked{% endif %}>{% set part = label.partition(':') %}<span><i class="sw sw-{{ d }}" aria-hidden="true"></i><span><b>{{ part[0]|trim }}</b><small>{{ part[2]|trim }}</small></span></span></label>{% endfor %}
     </div>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -145,7 +145,7 @@
   <form class="row" method="post" action="{{ url_for('save_bed') }}">
     <label style="max-width:14rem">{{ _('Offene Aufträge pro Freund') }} <input type="number" name="max_open" min="1" max="1000" step="1"
       value="{{ max_open }}" inputmode="numeric"></label>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -169,7 +169,7 @@
     <div class="field"><label for="specs">{{ _('Technische Daten') }}</label>
       <textarea id="specs" name="printer_specs" maxlength="3000" placeholder="{{ _('Düsentemperatur: bis 300 °C') }}&#10;{{ _('Druckbett: bis 100 °C') }}&#10;{{ _('Materialien: PLA, PETG, ABS') }}&#10;{{ _('Düse: 0,4 mm') }}">{{ printer_specs }}</textarea>
       <p class="hint">{{ _('Eine Zeile je Eintrag, „Name: Wert“. Daraus wird eine Tabelle. Leer = keine Tabelle.') }}</p></div>
-    <div class="row"><button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <div class="row"><button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
       <a class="btn" href="{{ url_for('help_page') }}">{{ _("So funktioniert's") }}</a></div>
   </form>
 </section>
@@ -180,7 +180,7 @@
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Für Preise, Guthaben und Mails. Gespeicherte Auftragsbeträge und manuelle Preise werden nicht umgerechnet. Bambuddy-Preise werden beim nächsten Abgleich neu übernommen.') }}</p>
   <form class="row" method="post" action="{{ url_for('save_currency') }}">
     <label style="max-width:14rem">{{ _('Währung') }} <select name="currency">{% for c in currencies %}<option value="{{ c }}"{% if c == cur_code() %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -236,7 +236,7 @@
       {% endfor %}
     </div>
     {% endif %}
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -251,7 +251,7 @@
     </div>
     <label>{{ _('Aufschlag für Strom, Verschleiß und Ausschuss') }} <span class="unit"><input type="number" name="pay_markup" min="0" max="500" step="1" value="{{ pay_markup|int if pay_markup == pay_markup|int else pay_markup }}" inputmode="decimal"> %</span></label>
     <p class="hint">{{ _('Richtwert 30 %. Preis = Filamentkosten × (1 + Aufschlag). Die Filamentkosten kommen aus dem Preis pro kg unter „Filamente“. Ohne Volumen oder Preis pro kg legst du den Preis am Auftrag selbst fest.') }}</p>
-    <button class="btn btn-primary" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -260,7 +260,7 @@
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Freiwillig: Dein Link zu PayPal.me, Ko-fi oder Ähnlichem. Freunde sehen dann einen Knopf im Profil und bei gedruckten Aufträgen. Die App verarbeitet kein Geld. Leer = kein Knopf.') }}</p>
   <form class="row" method="post" action="{{ url_for('save_tip') }}">
     <span class="grow"><input type="url" name="tip_url" maxlength="300" value="{{ tip }}" placeholder="https://paypal.me/deinname" aria-label="{{ _('Trinkgeld-Link') }}"></span>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -271,14 +271,14 @@
   {% if restored %}<p class="hint" role="status">{{ _('Wiederhergestellt. Gespeicherte Zugänge (API-Schlüssel) musst du neu eingeben, falls sich der SECRET_KEY geändert hat.') }}</p>{% endif %}
   <form class="row" method="post" action="{{ url_for('download_backup') }}">
     <label style="max-width:16rem">{{ _('Admin-Passwort') }} <input type="password" name="password" required autocomplete="current-password"></label>
-    <button class="btn btn-primary">{{ _('Sicherung herunterladen') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Sicherung herunterladen') }}</button>
   </form>
   <h4>{{ _('Wiederherstellen') }}</h4>
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Ersetzt alle Konten, Aufträge und Einstellungen durch den Stand der Sicherung. Der bisherige Stand wird vorher als vor-wiederherstellung-….tar.gz im Datenordner abgelegt.') }}</p>
   <form class="row" method="post" action="{{ url_for('restore_backup') }}" enctype="multipart/form-data">
     <label>{{ _('Sicherungsdatei (.tar.gz, bis 100 MB)') }} <input type="file" name="backup" accept=".gz,application/gzip" required></label>
     <label style="max-width:16rem">{{ _('Admin-Passwort') }} <input type="password" name="password" required autocomplete="current-password"></label>
-    <button class="btn">{{ _('Wiederherstellen') }}</button>
+    <button type="submit" class="btn">{{ _('Wiederherstellen') }}</button>
   </form>
 </section>
 
@@ -290,7 +290,7 @@
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Deine Adresse für eine Mail, sobald ein Freund einen Druckwunsch einreicht oder eine Rückfrage schreibt. Leer = keine Mails.') }}{% if not mail_on %} {{ _('Dafür muss der Mailversand in der .env eingerichtet sein.') }}{% endif %}</p>
   <form class="row" method="post" action="{{ url_for('save_notify') }}">
     <span class="grow"><input type="email" name="notify_email" maxlength="200" value="{{ notify_email }}" placeholder="werkstatt@example.de" aria-label="{{ _('E-Mail-Adresse') }}"></span>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
     <label style="flex-basis:100%"><input type="checkbox" name="mute" value="1"{% if notify_mute %} checked{% endif %}> {{ _('Mails pausieren (Adresse bleibt gespeichert)') }}</label>
   </form>
 </section>
@@ -314,8 +314,8 @@
       <p class="hint">{{ _('Wenn du hier einen Server einträgst, können Freunde in ihrem Profil ein eigenes Thema angeben und bekommen darüber Meldungen zu ihren Aufträgen. Ist es dein eigener Server mit Zugang, gilt dein Zugang auch für sie. Leer = Freunde können ntfy nicht nutzen.') }} {{ _('Sobald hier ein Server steht, hängt die Datenschutzseite automatisch einen Absatz dazu an.') }}</p></div>
     <label><input type="checkbox" name="mute" value="1"{% if ntfy_mute %} checked{% endif %}> {{ _('Push-Nachrichten pausieren (Adresse bleibt gespeichert)') }}</label>
     <div class="row" style="margin-top:var(--s3)">
-      <button class="btn btn-primary">{{ _('Speichern') }}</button>
-      {% if ntfy_url %}<button class="btn" formaction="{{ url_for('test_ntfy') }}">{{ _('Testnachricht senden') }}</button>{% endif %}
+      <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
+      {% if ntfy_url %}<button type="submit" class="btn" formaction="{{ url_for('test_ntfy') }}">{{ _('Testnachricht senden') }}</button>{% endif %}
     </div>
   </form>
 </section>
@@ -326,7 +326,7 @@
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Sorten, Farben, Bestand und Preise aus deinem Spoolman übernehmen. Der Knopf dafür steht unter „Filamente“.') }}</p>
   <form class="row" method="post" action="{{ url_for('save_spoolman') }}">
     <label class="grow">{{ _('Adresse von Spoolman') }} <input type="url" name="spoolman_url" maxlength="300" value="{{ spoolman_url }}" placeholder="http://192.168.1.10:7912"></label>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -342,7 +342,7 @@
       {% elif bambuddy_key == 'broken' %}<small>{{ _('nicht lesbar, bitte neu eingeben') }}</small>{% endif %}</label>
       <input id="bb-key" type="password" name="bambuddy_key" maxlength="300" autocomplete="new-password"{% if bambuddy_key == 'env' %} disabled{% endif %}>
       {% if bambuddy_key in ('db', 'broken') %}<label><input type="checkbox" name="clear_key" value="1"> {{ _('Entfernen') }}</label>{% endif %}</div>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -360,7 +360,7 @@
     {% endfor %}
     <label style="margin-top:var(--s3)"><input type="checkbox" name="makerworld_api" value="1"{% if makerworld_api %} checked{% endif %}> {{ _('MakerWorld: Titel und Bild über die Modell-Schnittstelle holen (Versuch)') }}</label>
     <p class="hint">{{ _('Inoffizielle Schnittstelle. Die Nutzungsbedingungen von MakerWorld erlauben den automatischen Abruf nicht; du entscheidest selbst. Aus: Freunde geben Titel und Bild selbst an.') }}</p>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -369,7 +369,7 @@
   <p class="hint" style="margin-bottom:var(--s3)">{{ _('Knöpfe im Auftrag, die die 3D-Datei direkt in deinem Slicer am PC öffnen. Der Slicer muss installiert sein. Der Link gilt eine Stunde.') }}</p>
   <form class="row" method="post" action="{{ url_for('save_slicers') }}">
     {% for key, (name, _scheme) in slicers.items() %}<label><input type="checkbox" name="slicer" value="{{ key }}"{% if key in chosen %} checked{% endif %}> {{ name }}</label>
-    {% endfor %}<button class="btn btn-primary">{{ _('Speichern') }}</button>
+    {% endfor %}<button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 
@@ -387,7 +387,7 @@
   {% if bambuddy_url %}
   <div class="filament" id="bambuddy-sync">
     <div class="filament-head"><b>Bambuddy</b>
-      <form method="post" action="{{ url_for('import_bambuddy') }}"><button class="btn">{{ _('Jetzt synchronisieren') }}</button></form>
+      <form method="post" action="{{ url_for('import_bambuddy') }}"><button type="submit" class="btn">{{ _('Jetzt synchronisieren') }}</button></form>
     </div>
     <form class="row" method="post" action="{{ url_for('save_bambuddy_sync') }}">
       <label>{{ _('Synchronisieren alle') }} <span class="unit"><input type="number" name="minutes"
@@ -396,7 +396,7 @@
         <option value="highest"{% if bb_price_rule == 'highest' %} selected{% endif %}>{{ _('Höchster Spulenpreis pro kg') }}</option>
         <option value="median"{% if bb_price_rule == 'median' %} selected{% endif %}>{{ _('Median der Spulenpreise pro kg') }}</option>
       </select></label>
-      <button class="btn">{{ _('Speichern') }}</button>
+      <button type="submit" class="btn">{{ _('Speichern') }}</button>
     </form>
     <p class="hint">{{ _('Manuelle Preise bleiben erhalten.') }}</p>
     {% if bb_sync_state == 'failed' and not bb_err %}<p class="err" role="alert">{{ _('Letzte Bambuddy-Synchronisierung fehlgeschlagen.') }}</p>
@@ -411,7 +411,7 @@
   {% if spoolman_url %}
   <div class="filament" id="spoolman-sync">
     <div class="filament-head"><b>Spoolman</b>
-      <form method="post" action="{{ url_for('import_spoolman') }}"><button class="btn">{{ icon('plus') }}{{ _('Aus Spoolman übernehmen') }}</button></form>
+      <form method="post" action="{{ url_for('import_spoolman') }}"><button type="submit" class="btn">{{ icon('plus') }}{{ _('Aus Spoolman übernehmen') }}</button></form>
     </div>
     {% if sm_synced %}
     <form class="row" method="post" action="{{ url_for('save_spoolman_sync') }}">
@@ -420,7 +420,7 @@
       <label>{{ _('Preis pro kg') }} <select name="price">
         {% for v, label in (('max', _('höchster Spulenpreis')), ('avg', _('Durchschnitt der Spulen')), ('min', _('niedrigster Spulenpreis')), ('off', _('nicht übernehmen'))) %}<option value="{{ v }}"{% if sm_price == v %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
       <label><input type="checkbox" name="price_down" value="1"{% if sm_price_down %} checked{% endif %}> {{ _('auch sinkende Preise übernehmen') }}</label>
-      <button class="btn">{{ _('Speichern') }}</button>
+      <button type="submit" class="btn">{{ _('Speichern') }}</button>
     </form>
     {% if sm_sync_state == 'failed' and not sm_err %}<p class="err" role="alert">{{ _('Letzter Spoolman-Abgleich fehlgeschlagen.') }}</p>{% endif %}
     {% else %}<p class="hint">{{ _('Nach dem ersten Import kannst du einen automatischen Abgleich einstellen.') }}</p>{% endif %}
@@ -430,7 +430,7 @@
   <div class="filament">
     <div class="filament-head">
       <b>{{ f.name }}</b>
-      <form method="post" action="{{ url_for('delete_filament', fid=f.id) }}"><button class="btn-link danger" aria-label="{{ _('Filament {name} löschen', name=f.name) }}">{{ icon('trash') }} {{ _('Filament löschen') }}</button></form>
+      <form method="post" action="{{ url_for('delete_filament', fid=f.id) }}"><button type="submit" class="btn-link danger" aria-label="{{ _('Filament {name} löschen', name=f.name) }}">{{ icon('trash') }} {{ _('Filament löschen') }}</button></form>
     </div>
     <form class="row" method="post" action="{{ url_for('save_filament_price', fid=f.id) }}">
       {% set rate = filament_price(f, cur_code()) %}
@@ -439,21 +439,21 @@
         placeholder="{{ _('z. B. 20') }}" inputmode="decimal"> {{ cur() }}/kg</span></label>
       <label>{{ _('Dichte') }} <span class="unit"><input type="number" name="density" min="0" max="10" step="0.01" value="{{ f.density or '' }}"
         placeholder="{{ num(1.24, 2) }}" inputmode="decimal"> g/cm³</span></label>
-      <button class="btn">{{ _('Speichern') }}</button>
+      <button type="submit" class="btn">{{ _('Speichern') }}</button>
     </form>
     <ul class="chips">
       {% for value, name, hex, low_stock in colors %}
       <li class="chip{% if low_stock %} chip-low-stock{% endif %}">{% if hex %}<span class="swatch" style="background:{{ hex }}"></span>{{ name }}{% else %}<span class="swatch random"></span>{{ _('Random – freie Wahl') }}{% endif %}
         {% if low_stock %}<small class="chip-stock-label">{{ _('Niedriger Bestand') }}</small>{% endif %}
         {% if value in empty_colors %}<small class="hint">{{ _('leer, für Freunde ausgeblendet') }}</small>{% endif %}
-        {% if hex %}<form method="post" action="{{ url_for('delete_color', cid=value[2:]) }}"><button class="btn-link" aria-label="{{ _('Farbe {name} löschen', name=name) }}">×</button></form>{% endif %}
+        {% if hex %}<form method="post" action="{{ url_for('delete_color', cid=value[2:]) }}"><button type="submit" class="btn-link" aria-label="{{ _('Farbe {name} löschen', name=name) }}">×</button></form>{% endif %}
       </li>
       {% endfor %}
     </ul>
     <form class="row" method="post" action="{{ url_for('add_color', fid=f.id) }}">
       <input type="color" name="hex" value="#e8620f" aria-label="{{ _('Farbe') }}">
       <span class="grow"><input name="name" required maxlength="40" placeholder="{{ _('Farbname, z. B. Schwarz') }}" aria-label="{{ _('Farbname') }}"></span>
-      <button class="btn">{{ icon('plus') }}{{ _('Farbe') }}</button>
+      <button type="submit" class="btn">{{ icon('plus') }}{{ _('Farbe') }}</button>
     </form>
   </div>
   {% else %}
@@ -465,7 +465,7 @@
     <span class="grow"><select name="name" required aria-label="{{ _('Filament-Sorte') }}">
       <option value="">{{ _('Filament-Sorte wählen …') }}</option>
       {% for t in types %}<option>{{ t }}</option>{% endfor %}</select></span>
-    <button class="btn btn-primary">{{ icon('plus') }}{{ _('Filament') }}</button>
+    <button type="submit" class="btn btn-primary">{{ icon('plus') }}{{ _('Filament') }}</button>
   </form>
   <p class="hint">{{ _('Die Dichte wird passend zur Sorte vorausgefüllt. Trag noch deinen Preis pro kg ein.') }}</p>
   {% endif %}
@@ -491,7 +491,7 @@
       {% else %}<p class="hint">{{ _('Im Moment nutzt niemand ntfy oder Apprise, also hängt die Seite nichts an.') }}</p>{% endif %}
       {% if not datenschutz %}<p class="hint">{{ _('Noch nicht gespeichert – oben steht die Vorlage. Lies sie einmal durch, pass sie an und speichere.') }}</p>{% else %}
       <p class="hint"><a href="{{ url_for('legal', page='datenschutz') }}" target="_blank">{{ _('Datenschutz ansehen') }} {{ icon('external') }}</a></p>{% endif %}</div>
-    <button class="btn btn-primary">{{ _('Speichern') }}</button>
+    <button type="submit" class="btn btn-primary">{{ _('Speichern') }}</button>
   </form>
 </section>
 {% endif %}

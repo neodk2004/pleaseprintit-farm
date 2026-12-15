@@ -18,10 +18,10 @@
 {% endif %}
 
 {% if g.admin %}
-<form class="filters card rise{{ ' wide' if arch }}" style="--i:2" method="get">
+<form class="filters card rise{{ ' wide' if arch }}" style="--i:2" method="get" action="{{ url_for('index') }}">
   {% if f.status %}<input type="hidden" name="status" value="{{ f.status }}">{% endif %}
   {% if arch %}<input type="hidden" name="archiv" value="1">{% endif %}
-  <div class="search">{{ icon('search') }}<input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('Titel, Link, Datei oder Freund …') }}" aria-label="{{ _('Suchen') }}"></div>
+  <search class="search">{{ icon('search') }}<input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('Titel, Link, Datei oder Freund …') }}" aria-label="{{ _('Suchen') }}"></search>
   <select name="user" aria-label="{{ _('Person') }}"><option value="">{{ _('Alle Personen') }}</option>
     <option value="0" {{ 'selected' if f.user == '0' }}>{{ _('Ich selbst') }}</option>
     {% for p in people %}<option value="{{ p.id }}" {{ 'selected' if f.user == p.id|string }}>{{ p.name }}</option>{% endfor %}</select>
@@ -33,20 +33,20 @@
     {% for p in farm %}<option value="{{ p.id }}" {{ 'selected' if f.drucker == p.id|string }}>{{ p.name }}</option>{% endfor %}</select>{% endif %}
   {% if arch %}<input type="date" name="von" value="{{ f.von }}" aria-label="{{ _('Eingereicht ab') }}" title="{{ _('Eingereicht ab') }}">
   <input type="date" name="bis" value="{{ f.bis }}" aria-label="{{ _('Eingereicht bis') }}" title="{{ _('Eingereicht bis') }}">{% endif %}
-  <button class="btn">{{ _('Filtern') }}</button>
+  <button type="submit" class="btn">{{ _('Filtern') }}</button>
 </form>
 {% if entries %}
 <form id="bulk" class="bulk" method="post" action="{{ url_for('archive') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-  {% if arch %}<button class="btn" name="action" value="restore">{{ icon('back') }}{{ _('Ausgewählte zurückholen') }}</button>
-  {% else %}<button class="btn" name="action" value="archive">{{ icon('archive') }}{{ _('Ausgewählte archivieren') }}</button>{% endif %}
+  {% if arch %}<button type="submit" class="btn" name="action" value="restore">{{ icon('back') }}{{ _('Ausgewählte zurückholen') }}</button>
+  {% else %}<button type="submit" class="btn" name="action" value="archive">{{ icon('archive') }}{{ _('Ausgewählte archivieren') }}</button>{% endif %}
 </form>
 {% endif %}
 {% endif %}
 
 {% if drag %}
 <p class="hint dock-hint">{{ _('Auftrag auf einen Drucker ziehen, um ihn zuzuweisen.') }}</p>
-<form id="drop" class="dock{{ ' keep' if queued.values()|sum }}" data-url="{{ url_for('assign_printer', link_id=0) }}"
+<form id="drop" class="dock{{ ' keep' if queued.values()|sum }}" action="{{ url_for('index') }}" data-url="{{ url_for('assign_printer', link_id=0) }}"
   data-busy="{{ _('wird zugewiesen …') }}" data-done="✓ {{ _('zugewiesen') }}" data-failed="{{ _('Zuweisen fehlgeschlagen') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
   {% for p in farm if p.active %}<div class="zone" data-id="{{ p.id }}" data-name="{{ p.name }}">

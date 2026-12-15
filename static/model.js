@@ -52,7 +52,7 @@ export function measure(object) {
 /** Wie models.fits() in Python: Drehen erlaubt (sortiert vergleichen); 0 = keine Grenze. */
 export function fits(dims, bed) {
   if (!bed.every((b) => b > 0)) return dims.every((d, i) => !bed[i] || d <= bed[i]);
-  const a = [...dims].sort((x, y) => x - y), b = [...bed].sort((x, y) => x - y);
+  const a = dims.toSorted((x, y) => x - y), b = bed.toSorted((x, y) => x - y);
   return a.every((d, i) => d <= b[i] + 0.01);
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The search field is marked up as a search area, and every button and form states its type and target.
+
+### Fixed
+- Order page: the live picture, the photo of the finished print and the time-lapse reserve their space before they load, and the time-lapse shows a preview picture.
+- Workshop list: a second finger or pen no longer interrupts dragging an order onto a printer.
+- Profile: saving your notifications works again after sending a test message.
+
+### Security
+- Additional browser protection headers (COOP, CORP, Permissions-Policy), and signing out clears the browser cache for this site.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.

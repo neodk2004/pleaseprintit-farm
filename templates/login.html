@@ -14,7 +14,7 @@
   <div class="field"><label for="pw">{{ _('Passwort') }}</label>
     <input id="pw" type="password" name="password" required autocomplete="current-password">
     <p class="hint" style="text-align:right"><a href="{{ url_for('forgot') }}">{{ _('Passwort vergessen?') }}</a></p></div>
-  <button class="btn btn-primary btn-wide">{{ _('Anmelden') }}</button>
+  <button type="submit" class="btn btn-primary btn-wide">{{ _('Anmelden') }}</button>
 </form>{% endif %}
 {% if sso %}<p style="margin-top:var(--s3)"><a class="btn {{ 'btn-primary' if not local_login }} btn-wide" href="{{ url_for('oidc_login', next=request.values.get('next')) }}">{{ _('Mit {name} anmelden', name=sso) }}</a></p>{% endif %}
 {% if demo %}<p class="hint" style="margin-top:var(--s4)">{{ _('Demo-Zugänge: Werkstatt admin / demo1234, Freundin clara / demo1234.') }}</p>{% endif %}

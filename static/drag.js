@@ -4,6 +4,7 @@ const dock = document.getElementById('drop');
 const zones = [...dock.querySelectorAll('.zone')];
 const list = document.querySelector('.orders');
 let dragged = false;
+let active = null;   // pointerId des laufenden Zugs
 
 // Dock bleibt stehen, solange etwas auf einem Drucker liegt oder gerade verarbeitet wird
 const keep = () => dock.classList.toggle('keep',
@@ -49,10 +50,13 @@ list.addEventListener('dragstart', (ev) => ev.preventDefault());   // sonst zieh
 list.addEventListener('click', (ev) => { if (dragged) { ev.preventDefault(); dragged = false; } }, true);
 
 list.addEventListener('pointerdown', (down) => {
+  const id = down.pointerId;
+  if (active !== null && active !== id) return;   // zweiter Zeiger während eines Zugs
   dragged = false;
   const row = down.target.closest('li[data-id]');
   if (!row || down.button || down.pointerType === 'touch' || down.target.closest('input') || row.classList.contains('wait')) return;
   let ghost, over, x = down.clientX, tilt = 0;
+  active = id;
 
   const start = () => {
     dragged = true;
@@ -68,6 +72,7 @@ list.addEventListener('pointerdown', (down) => {
     zones.forEach((z) => z.classList.add(!z.dataset.id || fits.includes(z.dataset.id) ? 'ok' : 'no'));
   };
   const move = (e) => {
+    if (e.pointerId !== id) return;
     if (!ghost) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 6) return;   // Klick ist kein Ziehen
       start();
@@ -80,7 +85,8 @@ list.addEventListener('pointerdown', (down) => {
     over?.classList.add('over');
   };
   const end = (e) => {
-    if (e.type === 'keydown' && e.key !== 'Escape') return;
+    if (e.type === 'keydown' ? e.key !== 'Escape' : e.pointerId !== id) return;
+    active = null;
     ['pointermove', 'pointerup', 'pointercancel', 'keydown'].forEach((t, i) => removeEventListener(t, i ? end : move));
     if (!ghost) return;
     const target = e.type === 'pointerup' && over && over.dataset.id !== row.dataset.on ? over : null;

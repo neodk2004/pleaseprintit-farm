@@ -35,7 +35,7 @@
     {% endif %}
     {% if not g.admin %}<a href="{{ url_for('help_page') }}" aria-label="{{ _("So funktioniert's") }}" title="{{ _("So funktioniert's") }}"{% if ep == 'help_page' %} aria-current="page"{% endif %}>{{ icon('info') }}</a>{% endif %}
     <button type="button" data-theme-toggle aria-label="{{ _('Hell/Dunkel umschalten') }}">{{ icon('moon') }}</button>
-    <form method="post" action="{{ url_for('logout') }}"><button aria-label="{{ _('Abmelden') }}">{{ icon('logout') }}<span class="label">{{ _('Abmelden') }}</span></button></form>
+    <form method="post" action="{{ url_for('logout') }}"><button type="submit" aria-label="{{ _('Abmelden') }}">{{ icon('logout') }}<span class="label">{{ _('Abmelden') }}</span></button></form>
   </nav>
 </div></header>
 {% endif %}
