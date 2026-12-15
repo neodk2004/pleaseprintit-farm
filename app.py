@@ -322,12 +322,13 @@ def queue_place(con, e):
 
 
 def confined_path(folder, name):
-    if not name or name in (".", "..") or os.path.isabs(name):
+    if not name or name in (".", "..") or "\0" in name or os.path.isabs(name):
         return None
     root = os.path.realpath(folder)
     path = os.path.normpath(os.path.join(root, name))
     target = os.path.realpath(path)
-    if target != root and os.path.commonpath((root, target)) == root:
+    # Pfad selbst und sein Ziel müssen im Ordner liegen (auch kein Link außerhalb, der hinein zeigt)
+    if target != root and os.path.commonpath((root, target)) == root and os.path.commonpath((root, path)) == root:
         return path
     return None
 
