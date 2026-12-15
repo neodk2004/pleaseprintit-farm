@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.1.3] – 2026-12-15
 
 ### Security
 - Linking an account to OpenID Connect: the protection against requests from other websites could be bypassed. Only installations with OIDC enabled were affected. Please update.
