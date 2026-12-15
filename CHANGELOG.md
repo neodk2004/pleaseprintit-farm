@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- ntfy access tokens with line breaks no longer interrupt notifications.
+- G-code names with line breaks no longer interrupt downloads.
+- Model names with line breaks no longer interrupt downloads.
+
+### Security
+- Stored image references cannot delete files outside the image directory.
+- Stored G-code references cannot delete files outside the model directory.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.

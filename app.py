@@ -321,6 +321,16 @@ def queue_place(con, e):
                            (e["printer_id"], e["id"])).fetchone()[0]
 
 
+def drop_image(name):
+    if not name:
+        return
+    root = os.path.realpath(IMAGES)
+    path = os.path.normpath(os.path.join(root, name))
+    target = os.path.realpath(path)
+    if target != root and os.path.commonpath((root, target)) == root and os.path.exists(path):
+        os.remove(path)
+
+
 def save_image(con, link_id, data, ext):
     data, ext = shrink(data) or (data, ext)   # klein als WebP; nicht lesbar → Original behalten
     old = get_entry(con, link_id)["image"]
@@ -328,7 +338,7 @@ def save_image(con, link_id, data, ext):
     with open(os.path.join(IMAGES, name), "wb") as f:
         f.write(data)
     if old and old != name:
-        os.remove(os.path.join(IMAGES, old))
+        drop_image(old)
     con.execute("UPDATE links SET image = ? WHERE id = ?", (name, link_id))
 
 
@@ -1628,7 +1638,7 @@ def store_model(f):
         return None
     name = tmp.removesuffix(".upload") + "." + k
     os.replace(tmp, name)
-    return {"file": os.path.basename(name), "file_name": os.path.basename(f.filename.replace("\\", "/"))[:200],
+    return {"file": os.path.basename(name), "file_name": re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(f.filename.replace("\\", "/")))[:200],
             "size": os.path.getsize(name), "volume": volume_cm3(name, k)}
 
 
@@ -1903,8 +1913,7 @@ def cancel_order(link_id):
         for gc in con.execute("SELECT file FROM gcodes WHERE link_id = ?", (link_id,)).fetchall():
             drop_gcode(gc["file"])
         for img in (e["image"], e["photo"], e["video"]):
-            if img and os.path.exists(os.path.join(IMAGES, img)):
-                os.remove(os.path.join(IMAGES, img))
+            drop_image(img)
         for table in ("parts", "gcodes", "comments", "status_log"):
             con.execute(f"DELETE FROM {table} WHERE link_id = ?", (link_id,))
         con.execute("DELETE FROM links WHERE id = ?", (link_id,))
@@ -1999,7 +2008,7 @@ def save_photo(link_id):
             out.write(data)
         con.execute("UPDATE links SET photo = ? WHERE id = ?", (name, link_id))
         if old:
-            os.remove(os.path.join(IMAGES, old))
+            drop_image(old)
     return redirect(url_for("entry", link_id=link_id))
 
 
@@ -2348,7 +2357,7 @@ def save_gcode(link_id):
     with db() as con:
         get_entry(con, link_id)
         have = {gc["name"] for gc in gcodes_of(con, link_id)}
-    names = [f.filename.replace("\\", "/").rsplit("/", 1)[-1][:200] for f in files]
+    names = [" ".join(f.filename.replace("\\", "/").rsplit("/", 1)[-1].split())[:200] for f in files]
     if len(have | set(names)) > MAX_GCODES:
         abort(400, _("Höchstens {n} G-code-Dateien je Auftrag.", n=MAX_GCODES))
     os.makedirs(MODELS, exist_ok=True)
@@ -2418,7 +2427,7 @@ def download_gcode(link_id, gcode_id):
 
 
 def drop_gcode(name):
-    if name and os.path.exists(os.path.join(MODELS, name)):
+    if name and name == os.path.basename(name) and os.path.exists(os.path.join(MODELS, name)):
         os.remove(os.path.join(MODELS, name))
 
 
@@ -3746,8 +3755,7 @@ def set_printer_image(con, pid, upload):
         with open(os.path.join(IMAGES, name), "wb") as f:
             f.write(data)
     con.execute("UPDATE printers SET image = ? WHERE id = ?", (name, pid))
-    if old and os.path.exists(os.path.join(IMAGES, old)):
-        os.remove(os.path.join(IMAGES, old))
+    drop_image(old)
 
 
 @app.get("/printer-img/<name>")
@@ -3804,8 +3812,8 @@ def delete_printer(pid):
         con.execute("DELETE FROM settings WHERE key = ?", (f"secret:MOONRAKER_API_KEY_{pid}",))
         if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
             abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))
-        if row and row[0] and os.path.exists(os.path.join(IMAGES, row[0])):   # erst, wenn das Löschen feststeht
-            os.remove(os.path.join(IMAGES, row[0]))
+        if row:   # erst, wenn das Löschen feststeht
+            drop_image(row[0])
     return redirect(url_for("settings", tab="drucker"))
 
 
