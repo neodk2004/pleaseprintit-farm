@@ -26,6 +26,60 @@ def login(c, name, pw):
     return c.post("/login", data={"name": name, "password": pw})
 
 
+def test_csrf_bei_anmeldung():
+    with patch.dict(A.app.config, CSRF_OFF=False):
+        c = client()
+        assert login(c, "admin", "adminpw").status_code == 400
+        with c.session_transaction() as s:
+            assert not s.get("admin")
+        page = c.get("/").get_data(as_text=True)
+        tok = re.search(r'name="_csrf" value="([^"]+)"', page)[1]
+        assert c.post("/login", data={"name": "admin", "password": "adminpw", "_csrf": "falsch"}).status_code == 400
+        assert c.post("/login", data={"name": "admin", "password": "adminpw", "_csrf": tok}).status_code == 302
+        with c.session_transaction() as s:
+            assert s.get("admin") and s.get("csrf") and s["csrf"] != tok
+
+
+def test_csrf_nach_anmeldung():
+    c = client()
+    with patch.dict(A.app.config, CSRF_OFF=True):
+        assert login(c, "admin", "adminpw").status_code == 302
+    with c.session_transaction() as s:
+        assert s.get("csrf")
+    with patch.dict(A.app.config, CSRF_OFF=False):
+        assert c.post("/logout").status_code == 400
+        with c.session_transaction() as s:
+            s.pop("csrf")
+        assert c.post("/logout").status_code == 400
+        with c.session_transaction() as s:
+            assert s.get("admin")
+
+
+def test_admin_passwort_unicode():
+    with patch.object(A, "ADMIN_PASSWORD", "paßwort"), patch.dict(A.app.config, CSRF_OFF=True):
+        c = client()
+        assert login(c, "admin", "paßwort").status_code == 302
+        with c.session_transaction() as s:
+            assert s.get("admin")
+
+
+def test_csrf_unicode():
+    c = client()
+    with patch.dict(A.app.config, CSRF_OFF=True):
+        assert login(c, "admin", "adminpw").status_code == 302
+        c.get("/")
+    with patch.dict(A.app.config, CSRF_OFF=False):
+        assert c.post("/logout", data={"_csrf": "paßwort"}).status_code == 400
+        with c.session_transaction() as s:
+            assert s.get("admin")
+
+
+test_csrf_bei_anmeldung()
+test_csrf_nach_anmeldung()
+test_admin_passwort_unicode()
+test_csrf_unicode()
+
+
 def token():
     return sqlite3.connect(A.DB).execute(
         "SELECT token FROM invites WHERE used_by IS NULL ORDER BY rowid DESC").fetchone()[0]
@@ -2420,14 +2474,16 @@ print("OK")
 A.app.config["CSRF_OFF"] = False
 import re  # noqa: E402
 admin = client()
-assert login(admin, "admin", "adminpw").status_code == 302
+login_page = admin.get("/").get_data(as_text=True)
+login_tok = re.search(r'name="_csrf" value="([^"]+)"', login_page)[1]
+assert admin.post("/login", data={"name": "admin", "password": "adminpw", "_csrf": login_tok}).status_code == 302
 page = admin.get("/users").get_data(as_text=True)
 tok = re.search(r'name="_csrf" value="([^"]+)"', page)[1]
 assert f'<meta name="csrf" content="{tok}">' in page
 assert admin.post("/logout").status_code == 400
 assert admin.post("/logout", headers={"X-CSRF": "falsch"}).status_code == 400
 assert admin.post("/logout", data={"_csrf": tok}).status_code == 302
-assert client().post("/login", data={"name": "admin", "password": "falsch"}).status_code == 401   # Login braucht keinen Token
+assert client().post("/login", data={"name": "admin", "password": "falsch"}).status_code == 400
 print("CSRF ok")
 
 # Eigene Aufträge ändern und löschen, solange „neu“ (CSRF-Prüfung für diesen Block wieder aus)

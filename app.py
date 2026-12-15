@@ -1044,6 +1044,10 @@ def set_lang():
     return r
 
 
+def same(a, b):
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
 @app.before_request
 def load_user():
     g.nonce = secrets.token_urlsafe(16)
@@ -1072,9 +1076,10 @@ def load_user():
         abort(403)
     if request.endpoint in ADMIN_ONLY and not g.admin:
         abort(403)
-    if request.method == "POST" and (g.admin or g.user) and not app.config.get("CSRF_OFF"):
+    if request.method == "POST" and (g.admin or g.user or request.endpoint == "login") and not app.config.get("CSRF_OFF"):
         sent = request.form.get("_csrf") or request.headers.get("X-CSRF", "")
-        if not hmac.compare_digest(sent, session.get("csrf", "")):
+        token = session.get("csrf", "")
+        if not sent or not token or not same(sent, token):
             abort(400, _("Die Seite ist veraltet. Bitte neu laden und noch einmal versuchen."))
     if request.method == "POST" and request.endpoint not in SLOW:
         WRITE.acquire()
@@ -1100,7 +1105,7 @@ FORM_POST = re.compile(r"<form\b[^>]*\bmethod=[\"']?post[\"']?[^>]*>", re.I)
 @app.after_request
 def add_csrf(r):
     """Schutz vor fremden Seiten, die in deinem Namen Formulare abschicken: jedes POST-Formular bekommt den Token der Sitzung."""
-    if (g.get("admin") or g.get("user")) and r.mimetype == "text/html" and not r.direct_passthrough:
+    if r.mimetype == "text/html" and not r.direct_passthrough:
         tok = session.setdefault("csrf", secrets.token_urlsafe(24))
         html = FORM_POST.sub(lambda m: f'{m[0]}<input type="hidden" name="_csrf" value="{tok}">', r.get_data(as_text=True))
         r.set_data(html.replace("</head>", f'<meta name="csrf" content="{tok}"></head>', 1))
@@ -1221,6 +1226,7 @@ def slowed():
 def sign_in(uid):
     session.clear()
     session.permanent = True
+    session["csrf"] = secrets.token_urlsafe(24)
     session["uid"] = uid
     with db() as con:
         session["epoch"] = text_setting(con, "session_epoch")
@@ -1243,7 +1249,7 @@ def login():
     name = request.form.get("name", "").strip()
     pw = request.form.get("password", "")
     if name.lower() == "admin":
-        if hmac.compare_digest(pw, ADMIN_PASSWORD):
+        if same(pw, ADMIN_PASSWORD):
             sign_in(None)
             session["admin"] = True
             return redirect(safe_next())

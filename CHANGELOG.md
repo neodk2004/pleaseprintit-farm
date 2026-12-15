@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- Protect sign-in forms and newly authenticated sessions against cross-site request forgery.
+
+### Fixed
+- Accept non-ASCII administrator passwords and reject invalid non-ASCII CSRF tokens without a server error.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.
