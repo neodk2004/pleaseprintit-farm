@@ -2377,10 +2377,7 @@ def save_gcode(link_id):
         abort(400, _("Nur .gcode-Dateien bis 100 MB."))
     with db() as con:
         get_entry(con, link_id)
-        have = {gc["name"] for gc in gcodes_of(con, link_id)}
     names = [f.filename.replace("\\", "/").rsplit("/", 1)[-1][:200] for f in files]
-    if len(have | set(names)) > MAX_GCODES:
-        abort(400, _("Höchstens {n} G-code-Dateien je Auftrag.", n=MAX_GCODES))
     os.makedirs(MODELS, exist_ok=True)
     stored = [f"gcode-{link_id}-{secrets.token_hex(8)}.gcode" for _f in files]
     tools = []
@@ -2393,20 +2390,24 @@ def save_gcode(link_id):
                 abort(400, _("Nur .gcode-Dateien bis 100 MB."))
             with open(path, "rb") as fh:
                 tools.append(creality.filaments(fh))
+        old = []
+        with WRITE, db() as con:
+            get_entry(con, link_id)
+            have = {row["name"] for row in con.execute("SELECT name FROM gcodes WHERE link_id = ?", (link_id,))}
+            if len(have | set(names)) > MAX_GCODES:
+                abort(400, _("Höchstens {n} G-code-Dateien je Auftrag.", n=MAX_GCODES))
+            for file, original, found in zip(stored, names, tools):
+                prev = con.execute("SELECT file, slots FROM gcodes WHERE link_id = ? AND name = ?",
+                                   (link_id, original)).fetchall()
+                old += [r["file"] for r in prev]
+                con.execute("DELETE FROM gcodes WHERE link_id = ? AND name = ?", (link_id, original))
+                # eine ersetzte Datei behält ihre zuletzt gesendete Fachzuordnung
+                con.execute("INSERT INTO gcodes (link_id, file, name, tools, slots) VALUES (?, ?, ?, ?, ?)",
+                            (link_id, file, original, json.dumps(found), prev[-1]["slots"] if prev else None))
     except BaseException:   # eine ungültige Datei: keine der neuen bleibt liegen
         for file in stored:
             drop_gcode(file)
         raise
-    old = []
-    with WRITE, db() as con:
-        for file, original, found in zip(stored, names, tools):
-            prev = con.execute("SELECT file, slots FROM gcodes WHERE link_id = ? AND name = ?",
-                               (link_id, original)).fetchall()
-            old += [r["file"] for r in prev]
-            con.execute("DELETE FROM gcodes WHERE link_id = ? AND name = ?", (link_id, original))
-            # eine ersetzte Datei behält ihre zuletzt gesendete Fachzuordnung
-            con.execute("INSERT INTO gcodes (link_id, file, name, tools, slots) VALUES (?, ?, ?, ?, ?)",
-                        (link_id, file, original, json.dumps(found), prev[-1]["slots"] if prev else None))
     for name in old:
         drop_gcode(name)
     return redirect(url_for("entry", link_id=link_id, gc=1) + "#gcode")
@@ -2485,8 +2486,8 @@ def send_print(link_id, base, key, name, path, tools, pid, gcode_id=None):
     except moonraker.PrinterError as err:
         abort(400, _("Die Datei liegt auf dem Drucker, der Start mit dem Fach ist fehlgeschlagen: {msg}.",
                      msg=err.detail or _("unbekannt")))
-    with db() as con:
-        con.execute("UPDATE links SET print_file = ?, print_slots = ?, printer_id = COALESCE(printer_id, ?) WHERE id = ?",
+    with WRITE, db() as con:
+        con.execute("UPDATE links SET print_file = ?, print_slots = ?, printer_id = ? WHERE id = ?",
                     (name, slot_text(chosen), pid, link_id))
         if gcode_id:
             con.execute("UPDATE gcodes SET slots = ?, sent = ?, printed = NULLIF(printed, '') WHERE id = ?", (slot_text(chosen), now(con), gcode_id))
@@ -2559,7 +2560,7 @@ def _capture_from(url, printer, key):
         # ponytail: beginnt der nächste Druck innerhalb von 15 s, fehlt der Haken; dann von Hand setzen
         for gc in gcodes_of(con, row["id"]) if row else []:
             if gc["sent"] and gc["printed"] is None and moonraker.gcode_name(row["id"], gc["name"]) == name:
-                con.execute("UPDATE gcodes SET printed = ? WHERE id = ?", (now(con), gc["id"]))
+                con.execute("UPDATE gcodes SET printed = ? WHERE id = ? AND printed IS NULL", (now(con), gc["id"]))
     if not row or not ((url and row["photo"]) or row["video"]):
         return
     CAPTURE_TRIES[name] = CAPTURE_TRIES.get(name, 0) + 1
