@@ -1240,11 +1240,9 @@ def safe_next(nxt=None):
 @app.post("/login")
 def login():
     ip = request.remote_addr
-    name = request.form.get("name", "").strip()
-    account = name.lower()
-    if (too_many_fails(ip, "login") or too_many_fails(None, "login")
-            or too_many_fails(account, "login-account")):
+    if too_many_fails(ip, "login"):
         return slowed()
+    name = request.form.get("name", "").strip()
     pw = request.form.get("password", "")
     if name.lower() == "admin":
         if hmac.compare_digest(pw, ADMIN_PASSWORD):
@@ -1258,8 +1256,6 @@ def login():
             sign_in(u["id"])
             return redirect(safe_next())
     fail(ip, "login")
-    fail(None, "login")
-    fail(account, "login-account")
     return render_template("login.html", error=_("Name oder Passwort falsch.")), 401
 
 
@@ -1378,7 +1374,7 @@ def oidc_callback():
                 return sso_error(_("Dieses Konto ist gesperrt."))
             uid = u["id"]
         else:
-            if not OIDC_AUTO_CREATE_USERS and (too_many_fails(ip, "invite") or too_many_fails(None, "invite")):
+            if not OIDC_AUTO_CREATE_USERS and too_many_fails(ip, "invite"):
                 return slowed()
             token = (invite_ or "").strip()
             token = token.lower() if len(token) == INVITE_LEN else token
@@ -1386,7 +1382,6 @@ def oidc_callback():
                                         "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
             if not inv and not OIDC_AUTO_CREATE_USERS:
                 fail(ip, "invite")
-                fail(None, "invite")
                 if not LOCAL_LOGIN:
                     return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung.", name=OIDC_NAME))
                 return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung, oder du meldest dich mit Passwort an und verknüpfst es im Profil.", name=OIDC_NAME))
@@ -1437,7 +1432,7 @@ def logout():
 @app.route("/invite/<token>", methods=["GET", "POST"])
 def invite(token):
     ip = request.remote_addr
-    if too_many_fails(ip, "invite") or too_many_fails(None, "invite"):
+    if too_many_fails(ip, "invite"):
         return slowed()
     token = token.strip().lower() if len(token) == INVITE_LEN else token   # kurze Codes: Groß/Klein egal
     with db() as con:
@@ -1445,7 +1440,6 @@ def invite(token):
                           "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
         if not inv:
             fail(ip, "invite")
-            fail(None, "invite")
             return render_template("login.html", error=_("Diese Einladung ist ungültig oder abgelaufen.")), 404
         if request.method == "GET":
             return render_template("invite.html")

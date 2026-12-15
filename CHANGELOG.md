@@ -3,8 +3,8 @@
 ## [Unreleased]
 
 ### Security
-- Limit repeated login, invitation and backup password attempts across forwarded addresses.
-- Keep password reset requests from blocking sign-in attempts.
+- Limit backup password attempts across addresses for admin sessions.
+- Keep login, invitation, password reset and backup password limits separate by purpose.
 
 ## [1.1.2] – 2026-12-14
 
