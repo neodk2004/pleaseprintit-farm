@@ -92,6 +92,27 @@ for damage in ("compression", "encrypted", "bzip2"):
     assert model_kind(p) == "3mf"
     assert volume_cm3(p, "3mf") is None, damage
 
+# LZMA-Daten defekt, Name im Verzeichnis kein UTF-8, unbekannte XML-Kodierung: nie eine Ausnahme
+raw_zip = io.BytesIO()
+with zipfile.ZipFile(raw_zip, "w", zipfile.ZIP_LZMA) as z:
+    z.writestr("3D/3dmodel.model", "<model/>" * 50)
+    z.writestr("Metadata/thumbnail.png", b"\x89PNG\r\n\x1a\n" * 50)
+raw = bytearray(raw_zip.getvalue())
+for i in z.infolist():
+    raw[i.header_offset + 30 + len(i.filename) + 12] ^= 0xFF
+p = file("lzma.3mf", raw)
+assert model_kind(p) == "3mf" and volume_cm3(p, "3mf") is None and embedded_thumbnail(p, 10000) is None
+raw_zip = io.BytesIO()
+with zipfile.ZipFile(raw_zip, "w") as z:
+    z.writestr("3D/3dmodel.model", '<?xml version="1.0" encoding="x-unbekannt"?><model/>')
+p = file("kodierung.3mf", raw_zip.getvalue())
+assert model_kind(p) == "3mf" and volume_cm3(p, "3mf") is None
+raw = bytearray(raw_zip.getvalue())
+central = raw.index(b"PK\x01\x02")
+struct.pack_into("<H", raw, central + 8, struct.unpack_from("<H", raw, central + 8)[0] | 0x800)
+raw[central + 46] = 0xFF   # erstes Namenszeichen: ungültiges UTF-8
+assert model_kind(file("name.3mf", raw)) is None
+
 p = os.path.join(d, "fremd.3mf")
 with zipfile.ZipFile(p, "w") as z:
     z.writestr("word/document.xml", "<doc/>")
