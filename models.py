@@ -4,6 +4,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 
+ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError)
+
 MAX_MODEL = 100 * 1024 * 1024           # 100 MB pro Datei
 MAX_3MF_UNPACKED = 500 * 1024 * 1024    # 3MF ist ein ZIP: Schutz vor "Zip-Bomben" beim Entpacken im Browser
 
@@ -80,7 +82,7 @@ def volume_cm3(path, kind):
                                 verts = []
                             if stack:
                                 del stack[-1][-1]   # fertiges Element sofort aus dem Baum werfen (Speicher)
-    except (ValueError, IndexError, TypeError, struct.error, zipfile.BadZipFile, zlib.error, ET.ParseError):
+    except (ValueError, IndexError, TypeError, struct.error, ET.ParseError) + ZIP_ERRORS:
         return None
     return abs(total) / 6 / 1000
 
@@ -99,11 +101,14 @@ THUMBNAILS = ("Metadata/thumbnail.png", "Metadata/plate_1.png")
 
 def embedded_thumbnail(path, max_size):
     """PNG-Bytes des eingebetteten Slicer-Vorschaubilds oder None."""
-    with zipfile.ZipFile(path) as z:
-        names = {i.filename: i for i in z.infolist()}
-        for n in THUMBNAILS:
-            if n in names and names[n].file_size <= max_size:
-                data = z.read(n)
-                if data.startswith(b"\x89PNG\r\n\x1a\n"):
-                    return data
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = {i.filename: i for i in z.infolist()}
+            for n in THUMBNAILS:
+                if n in names and names[n].file_size <= max_size:
+                    data = z.read(n)
+                    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                        return data
+    except ZIP_ERRORS:
+        pass
     return None

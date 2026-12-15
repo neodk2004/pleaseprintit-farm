@@ -7,10 +7,11 @@
 - Ignore invalid or oversized numeric IDs in filters and forms without server errors.
 - Ignore dates with non-ASCII digits in order filters.
 - Show a log reference when a server error occurs.
-- Return a not-found page for order IDs outside SQLite's integer range.
+- Return a not-found page for route IDs outside SQLite's integer range.
 - Reject malformed order and settings URLs with the existing error messages.
-- Leave the volume unknown when a 3MF file has corrupt compressed data.
-- Ignore malformed CFS box and material IDs.
+- Ignore unreadable 3MF thumbnails and leave the volume unknown for damaged model data.
+- Ignore malformed CFS box, material, and G-code tool IDs.
+- Reject non-finite credit amounts.
 
 ## [1.1.2] – 2026-12-14
 

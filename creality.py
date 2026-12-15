@@ -122,7 +122,10 @@ def filaments(data):
         elif m := _TYPE.match(line):
             types = [part.strip()[:40] for part in m.group(1).split(";") if part.strip()]
         elif m := _TOOL.match(line):
-            number = int(m.group(1))
+            try:
+                number = int(m.group(1))
+            except ValueError:
+                continue
             if number < 16:
                 used.add(number)
     if used:

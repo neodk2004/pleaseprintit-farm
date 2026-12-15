@@ -32,6 +32,7 @@ from flask import Flask, abort, g, has_request_context, redirect, render_templat
 from markupsafe import Markup, escape
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.routing import IntegerConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import backup
@@ -46,6 +47,7 @@ from models import MAX_MODEL, embedded_thumbnail, fits, model_kind, volume_cm3
 from preview import MAX_IMAGE, image_ext, preview, shrink
 
 app = Flask(__name__)
+app.url_map.converters["int"] = functools.partial(IntegerConverter, max=2 ** 63 - 1)
 # Hinter dem Nginx Proxy Manager: echte Besucher-IP und https aus den Weiterleitungs-Headern übernehmen
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -303,8 +305,6 @@ def flow(con, e):
 
 def get_entry(con, link_id):
     """Auftrag laden; Freunde bekommen nur ihre eigenen (fremde sehen aus wie nicht vorhanden)."""
-    if not 0 <= link_id <= 2 ** 63 - 1:
-        abort(404)
     row = con.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
     if not row or (not g.admin and row["user_id"] != g.user["id"]):
         abort(404)
@@ -2955,7 +2955,10 @@ def toggle_prepay(uid):
 def add_credit(uid):
     """Guthaben aufladen (Betrag positiv) oder korrigieren (negativ). Das Konto kann nicht ins Minus."""
     try:
-        amount = round(float(request.form.get("amount", "").strip().replace(",", ".")), 2)
+        amount = float(request.form.get("amount", "").strip().replace(",", "."))
+        if not isfinite(amount):
+            raise ValueError
+        amount = round(amount, 2)
     except ValueError:
         abort(400, _("Bitte den Betrag als Zahl eingeben, z. B. 10 oder -5."))
     if not amount or abs(amount) > 1000:

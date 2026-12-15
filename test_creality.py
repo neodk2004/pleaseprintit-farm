@@ -40,6 +40,7 @@ assert two == [{"extruder": 1, "type": "PLA", "color": "#111111"},
                {"extruder": 2, "type": "PETG", "color": "#222222"}]
 assert C.filaments(b"; filament_colour = #aabbcc;#ddeeff\n")[1]["color"] == "#DDEEFF"
 assert C.filaments(b"; das ist T0 im Kommentar\nT3\n")[0]["extruder"] == 4
+assert C.filaments(b"T" + b"9" * 5000 + b"\nT3\n")[0]["extruder"] == 4
 import io  # noqa: E402
 assert C.filaments(io.BytesIO(b"; filament_colour = #111111;#222222\r\n; filament_type = PLA;PETG\r\nT0\r\nT1\r\n")) == two, \
     "geöffnete Datei wird Zeile für Zeile gelesen, auch mit CRLF-Zeilenenden"

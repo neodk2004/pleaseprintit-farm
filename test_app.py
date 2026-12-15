@@ -1032,6 +1032,8 @@ o4 = pay_order(dora)
 assert paid(o4) == 0 and status(o4, "geplant") == 400
 assert admin.post(f"/users/{did}/credit", data={"amount": "1"}).status_code == 302 and paid(o4) == 0 and bal() == 1.0
 assert admin.post(f"/users/{did}/credit", data={"amount": "abc"}).status_code == 400
+for amount in ("nan", "inf", "-inf"):
+    assert admin.post(f"/users/{did}/credit", data={"amount": amount}).status_code == 400
 assert admin.post(f"/users/{did}/credit", data={"amount": "-5"}).status_code == 400, "nicht unter 0"
 admin.post(f"/users/{did}/credit", data={"amount": "5"})   # 6,00: nur o1 ist schon angenommen (geplant) und wird bezahlt
 assert paid(o1) == 1 and paid(o4) == 0 and bal() == round(6 - 1.65, 2), "neu: noch nicht abgebucht, erst bei Annahme"
@@ -2371,6 +2373,7 @@ P2 = sql("SELECT id FROM printers WHERE name = 'K2 rechts'")[0][0]
 P1_NAME = sql("SELECT name FROM printers WHERE id = ?", K2P)[0][0]
 assert anna.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408"}).status_code == 403
 assert admin.post("/settings/printers/9999/k2", data={"printer_url": "http://192.168.1.70:4408"}).status_code == 404
+assert admin.post(f"/settings/printers/{2 ** 63}/k2", data={"printer_url": "http://192.168.1.70:4408"}).status_code == 404
 assert admin.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408", "printer_key": "zwei"}).status_code == 302
 assert sql("SELECT moonraker_url FROM printers WHERE id = ?", K2P)[0][0] == "http://192.168.1.50:4408", "der erste bleibt, wie er war"
 page = admin.get("/settings?tab=drucker").data.decode()

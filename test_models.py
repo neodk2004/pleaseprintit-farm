@@ -59,6 +59,39 @@ with zipfile.ZipFile(p, "w") as z:
 assert embedded_thumbnail(p, 1000) == png
 assert embedded_thumbnail(p, 10) is None, "Größenlimit ignoriert"
 
+# Beschädigte Vorschaubilder dürfen den Upload nicht abbrechen.
+raw_zip = io.BytesIO()
+with zipfile.ZipFile(raw_zip, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("3D/3dmodel.model", "<model/>")
+    z.writestr("Metadata/thumbnail.png", png * 20)
+raw = bytearray(raw_zip.getvalue())
+with zipfile.ZipFile(io.BytesIO(raw)) as z:
+    info = z.getinfo("Metadata/thumbnail.png")
+start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+raw[start:start + 3] = b"\xff\xff\xff"
+p = file("defektes-bild.3mf", raw)
+assert model_kind(p) == "3mf" and volume_cm3(p, "3mf") == 0
+assert embedded_thumbnail(p, 2000) is None
+
+# Unbekannte Kompression, Verschlüsselung und defekte Bzip2-Daten abfangen.
+for damage in ("compression", "encrypted", "bzip2"):
+    raw_zip = io.BytesIO()
+    with zipfile.ZipFile(raw_zip, "w", zipfile.ZIP_BZIP2) as z:
+        z.writestr("3D/3dmodel.model", "<model/>")
+    raw = bytearray(raw_zip.getvalue())
+    central = raw.index(b"PK\x01\x02")
+    if damage == "compression":
+        struct.pack_into("<H", raw, 8, 99)
+        struct.pack_into("<H", raw, central + 10, 99)
+    elif damage == "encrypted":
+        raw[6] |= 1
+        raw[central + 8] |= 1
+    else:
+        raw[30 + len("3D/3dmodel.model")] ^= 0xFF
+    p = file(damage + ".3mf", raw)
+    assert model_kind(p) == "3mf"
+    assert volume_cm3(p, "3mf") is None, damage
+
 p = os.path.join(d, "fremd.3mf")
 with zipfile.ZipFile(p, "w") as z:
     z.writestr("word/document.xml", "<doc/>")
