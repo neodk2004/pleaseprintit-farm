@@ -31,6 +31,66 @@ def token():
         "SELECT token FROM invites WHERE used_by IS NULL ORDER BY rowid DESC").fetchone()[0]
 
 
+# Sicherheitsprüfungen laufen mit eigenen Daten und ohne externe Verbindungen.
+def sicherheit_010():
+    with A.db() as db:
+        assert len(A.short_token(db, "invites")) >= 8
+        db.execute("INSERT INTO invites (token) VALUES (?)", ("abcde",))
+    assert client().get("/invite/ABCDE").status_code == 200
+
+
+def sicherheit_018():
+    with A.db() as db:
+        uid = db.execute("INSERT INTO users (name, pw) VALUES (?, ?)", ("resettest", "x")).lastrowid
+        first = A.new_reset(db, uid)
+        second = A.new_reset(db, uid)
+    assert client().get("/reset/" + first).status_code == 404
+    assert client().get("/reset/" + second).status_code == 200
+
+
+def sicherheit_019():
+    import time
+    groups = ["admin"]
+    class SSO:
+        def authorize_access_token(self):
+            return {"userinfo": {"iss": "https://idp.example", "sub": "a", "groups": groups, "name": "sso"}}
+    with patch.object(A, "OIDC_ISSUER", "https://idp.example"), \
+         patch.object(A, "OIDC_GROUP_MAPPING", {"admin": ["admin"]}), \
+         patch.object(A, "OIDC_AUTO_CREATE_USERS", True), patch.object(A, "oauth", type("O", (), {"sso": SSO()})()):
+        c = client()
+        assert c.get("/sso/callback").status_code == 302
+        assert c.get("/settings").status_code == 200
+        with c.session_transaction() as session:
+            session["oidc_auth_time"] = int(time.time()) - 23 * 3600
+        assert c.get("/settings").status_code == 200
+        with c.session_transaction() as session:
+            session["oidc_auth_time"] = int(time.time()) - 25 * 3600
+        assert c.get("/settings").status_code != 200
+        groups.clear()
+        assert c.get("/sso/callback").status_code == 403
+        assert c.get("/settings").status_code != 200
+
+
+def sicherheit_020():
+    with A.db() as db:
+        uid = db.execute("INSERT INTO users (name, pw) VALUES (?, ?)",
+                         ("sessiontest", A.generate_password_hash("password1"))).lastrowid
+        tok = A.new_reset(db, uid)
+    old = client()
+    assert login(old, "sessiontest", "password1").status_code == 302
+    fresh = client()
+    assert fresh.post("/reset/" + tok, data={"password": "password2"}).status_code == 302
+    assert fresh.get("/me").status_code == 200
+    assert old.get("/me").status_code != 200
+
+
+for _test in (sicherheit_010, sicherheit_018, sicherheit_019, sicherheit_020):
+    with tempfile.TemporaryDirectory() as _dir, patch.object(A, "DB", os.path.join(_dir, "test.db")):
+        A.FAILS.clear()
+        _test()
+A.FAILS.clear()
+
+
 admin = client()
 assert login(admin, "admin", "falsch").status_code == 401
 assert login(admin, "admin", "adminpw").status_code == 302
@@ -644,7 +704,7 @@ assert 'href="/datenschutz"' in admin.get("/new").data.decode(), "Link in der Fu
 A.FAILS.clear()
 admin.post("/users/invite")
 t = token()
-assert len(t) == 5 and set(t) <= set(A.INVITE_ALPHABET), t
+assert len(t) == A.INVITE_LEN and set(t) <= set(A.INVITE_ALPHABET), t
 assert client().get(f"/invite/{t.upper()}").status_code == 200, "Groß/Klein egal"
 A.FAILS.clear()
 guess = client()
@@ -664,7 +724,7 @@ same = {client().post("/forgot", data={"who": w}).data.decode().count("ok-msg") 
 assert same == {1}, "gleiche Antwort, egal ob es das Konto gibt"
 assert len(sent) == 1 and sent[0]["To"] == "ben@example.org", "nur Ben (aktiv + Adresse) bekommt Mail"
 link = sent[0].get_body(("plain",)).get_content().split("/reset/")[1].split()[0]
-assert len(link) == 5
+assert len(link) == A.INVITE_LEN
 r = client().get(f"/reset/{link}"); assert r.status_code == 200 and "ben" in r.data.decode()
 assert client().post(f"/reset/{link}", data={"password": "kurz"}).status_code == 400
 fresh = client()
@@ -683,6 +743,7 @@ assert client().get(f"/reset/{tok}").status_code == 404, "nach 24 Stunden abgela
 del os.environ["SMTP_HOST"]
 A.FAILS.clear()
 benpw = "neuespasswort"
+assert login(ben, "ben", benpw).status_code == 302
 
 # Archiv: Erledigtes wandert nach der Frist aus der Warteschlange; Suche, Zeitraum, Knöpfe
 r = admin.post("/orders", data={"url": "http://127.0.0.1/archiv", "title": "Archivstueck", "choice": f"r:{pid}"})
@@ -1507,6 +1568,7 @@ for c_, n_ in ((anna, "anna"), (ben, "ben")):   # neu anmelden, ohne die Passwö
     with c_.session_transaction() as s_:
         s_["uid"] = sqlite3.connect(A.DB).execute("SELECT id FROM users WHERE name = ?", (n_,)).fetchone()[0]
         s_["epoch"] = sqlite3.connect(A.DB).execute("SELECT value FROM settings WHERE key = 'session_epoch'").fetchone()[0]
+        s_["user_version"] = sqlite3.connect(A.DB).execute("SELECT session_version FROM users WHERE id = ?", (s_["uid"],)).fetchone()[0]
 assert not sqlite3.connect(A.DB).execute("SELECT 1 FROM settings WHERE key = 'probe'").fetchone()
 assert open(os.path.join(A.IMAGES, "sicher.png"), "rb").read() == b"bild"
 assert any(n.startswith("vor-wiederherstellung-") for n in os.listdir(tmp))

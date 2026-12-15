@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- New invite and password reset codes use eight characters. Open five-character codes stay valid.
+- A new password reset link invalidates earlier links for the same account.
+- A password reset signs out other sessions for the same account.
+- SSO sessions with group mapping require a new sign-in after 24 hours to refresh group permissions.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.
