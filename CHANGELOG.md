@@ -12,6 +12,31 @@
 - Stored model and image references cannot delete or move files outside their directories.
 - Stored G-code references cannot delete files outside the model directory.
 
+## [1.1.4] – 2026-12-15
+
+Contributed by bucketphobia, thank you!
+
+### Changed
+- The search field is marked up as a search area.
+
+### Fixed
+- Invalid input no longer causes server errors: non-finite numbers in settings and credit, oversized or non-ASCII ids and quantities, dates with non-ASCII digits, malformed order and settings links, damaged 3MF files and malformed CFS or G-code tool ids. Very large ids in addresses show the not-found page.
+- A server error now shows a log reference that matches the entry in the log.
+- A started print stays assigned to the printer that received it, even if its assignment changes during the upload.
+- A manual G-code untick is kept when the camera reports a finished print at the same time.
+- Parallel G-code uploads cannot exceed the per-order limit, and rejected files are removed.
+- Order page: the live picture, the photo of the finished print and the time-lapse reserve their space before they load, and the time-lapse shows a preview picture.
+- Workshop list: a second finger or pen no longer interrupts dragging an order onto a printer.
+- Profile: saving your notifications works again after sending a test message.
+
+### Security
+- Additional browser protection headers (COOP, CORP, Permissions-Policy), and signing out clears the browser cache for this site.
+
+## [1.1.3] – 2026-12-15
+
+### Security
+- Linking an account to OpenID Connect: the protection against requests from other websites could be bypassed. Only installations with OIDC enabled were affected. Please update.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.
