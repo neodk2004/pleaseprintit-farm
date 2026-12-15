@@ -33,13 +33,13 @@
     {% for p in farm %}<option value="{{ p.id }}" {{ 'selected' if f.drucker == p.id|string }}>{{ p.name }}</option>{% endfor %}</select>{% endif %}
   {% if arch %}<input type="date" name="von" value="{{ f.von }}" aria-label="{{ _('Eingereicht ab') }}" title="{{ _('Eingereicht ab') }}">
   <input type="date" name="bis" value="{{ f.bis }}" aria-label="{{ _('Eingereicht bis') }}" title="{{ _('Eingereicht bis') }}">{% endif %}
-  <button type="submit" class="btn">{{ _('Filtern') }}</button>
+  <button class="btn">{{ _('Filtern') }}</button>
 </form>
 {% if entries %}
 <form id="bulk" class="bulk" method="post" action="{{ url_for('archive') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-  {% if arch %}<button type="submit" class="btn" name="action" value="restore">{{ icon('back') }}{{ _('Ausgewählte zurückholen') }}</button>
-  {% else %}<button type="submit" class="btn" name="action" value="archive">{{ icon('archive') }}{{ _('Ausgewählte archivieren') }}</button>{% endif %}
+  {% if arch %}<button class="btn" name="action" value="restore">{{ icon('back') }}{{ _('Ausgewählte zurückholen') }}</button>
+  {% else %}<button class="btn" name="action" value="archive">{{ icon('archive') }}{{ _('Ausgewählte archivieren') }}</button>{% endif %}
 </form>
 {% endif %}
 {% endif %}

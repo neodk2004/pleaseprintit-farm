@@ -18,7 +18,7 @@
     {% if friends %}<form class="assign" method="post" action="{{ url_for('assign_order', link_id=e.id) }}">
       <input name="friend" list="friend-names" required autocomplete="off" aria-label="{{ _('Freund') }}" placeholder="{{ _('Freund suchen …') }}">
       <datalist id="friend-names">{% for u in friends %}<option value="{{ u.name }}">{% endfor %}</datalist>
-      <button type="submit" class="btn">{{ _('Zuteilen') }}</button></form>{% endif %}{% endif %}
+      <button class="btn">{{ _('Zuteilen') }}</button></form>{% endif %}{% endif %}
   {% if e.filament %}<dt>{{ icon('spool') }}{{ _('Filament') }}</dt><dd>{{ filament_chip(e) }}</dd>{% endif %}
   {% if kind(e) %}<dt>{{ icon('file') }}{{ _('Datei') }}</dt><dd class="mono" style="font-size:.82rem;overflow-wrap:anywhere">{% if parts|length > 1 %}{{ _('{n} Dateien', n=parts|length) }}{% else %}{{ e.file_name }}{% endif %}</dd>{% endif %}
   {% if e.url %}<dt>{{ icon('link') }}{{ _('Link') }}</dt><dd style="overflow-wrap:anywhere"><a href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ e.site or domain(e.url) }} {{ icon('external') }}</a></dd>{% endif %}
@@ -39,7 +39,7 @@
 <form class="row estimate-duration" method="post" action="{{ url_for('save_print_time', link_id=e.id) }}">
   <label>{{ _('Druckzeit überschreiben (h:mm)') }} <input name="print_time" type="text" maxlength="7"
     pattern="[0-9]{1,4}:[0-5][0-9]" placeholder="2:30" value="{{ print_time_override }}"></label>
-  <button type="submit" class="btn btn-sm">{{ _('Speichern') }}</button>
+  <button class="btn btn-sm">{{ _('Speichern') }}</button>
 </form>
 <p class="hint">{{ _('Zeit für den gesamten Auftrag. Leer verwendet die mittlere Druckrate.') }}</p>
 {% endif %}
@@ -59,15 +59,15 @@
     {% else %}{{ _('Bitte zahl den Betrag an die Werkstatt, bevor gedruckt wird. Sie setzt den Haken, sobald er angekommen ist.') }}{% endif %}</p>{% endif %}
   {% if g.admin %}
     {% if pay.mode == 'order' %}<form method="post" action="{{ url_for('set_paid', link_id=e.id) }}" style="margin-top:var(--s3)">
-      {% if pay.paid %}<button type="submit" class="btn btn-sm" name="paid" value="0">{{ _('Haken zurücknehmen') }}</button>
-      {% else %}<button type="submit" class="btn btn-primary btn-sm" name="paid" value="1">{{ icon('check') }}{{ _('Als bezahlt markieren') }}</button>{% endif %}</form>
+      {% if pay.paid %}<button class="btn btn-sm" name="paid" value="0">{{ _('Haken zurücknehmen') }}</button>
+      {% else %}<button class="btn btn-primary btn-sm" name="paid" value="1">{{ icon('check') }}{{ _('Als bezahlt markieren') }}</button>{% endif %}</form>
     {% elif pay.mode == 'credit' and pay.needs %}<p class="hint">{{ _('Wird abgebucht, sobald du den Auftrag annimmst (Status „geplant“) und das Guthaben reicht ({balance} da).', balance=money(pay.balance)) }}</p>{% endif %}
     {% if not pay.paid and shown_cost is not none and shown_cost|float != pay.price %}<form class="row" method="post" action="{{ url_for('set_price', link_id=e.id) }}" style="margin-top:var(--s3)">
       <input type="hidden" name="price" value="{{ '%.2f'|format(shown_cost) }}">
-      <button type="submit" class="btn btn-sm">{{ _('Schätzung als Preis übernehmen ({price})', price=money(shown_cost)) }}</button></form>{% endif %}
+      <button class="btn btn-sm">{{ _('Schätzung als Preis übernehmen ({price})', price=money(shown_cost)) }}</button></form>{% endif %}
     {% if not pay.paid %}<form class="row" method="post" action="{{ url_for('set_price', link_id=e.id) }}" style="margin-top:var(--s3)">
       <label>{{ _('Preis festlegen') }} <span class="unit"><input type="number" name="price" min="0" max="10000" step="0.01" inputmode="decimal" value="{{ e.price if e.price is not none else '' }}" placeholder="{{ _('automatisch') }}"> {{ cur() }}</span></label>
-      <button type="submit" class="btn btn-sm">{{ _('Speichern') }}</button></form>
+      <button class="btn btn-sm">{{ _('Speichern') }}</button></form>
     <p class="hint">{{ _('Leer = automatisch aus Filamentkosten und Aufschlag. 0 = kostenlos.') }}</p>{% endif %}
   {% endif %}
 </section>{% endif %}{% endmacro %}
@@ -79,21 +79,21 @@
   {% elif e.deal == 'offer' %}<p style="margin:0"><span class="big mono">{{ money(e.price) }}</span> <span class="badge s-neu">{{ _('Angebot der Werkstatt') }}</span></p>
     {% if g.admin %}<p class="hint">{{ _('Der Freund muss annehmen oder einen Gegenvorschlag machen. Bis dahin wird nicht gedruckt.') }}</p>
       <form class="row" method="post" action="{{ url_for('answer_deal', link_id=e.id) }}">
-      <button type="submit" class="btn btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Als abgemacht eintragen') }}</button></form>
+      <button class="btn btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Als abgemacht eintragen') }}</button></form>
       <p class="hint">{{ _('Zum Beispiel, wenn ihr euch schon mündlich geeinigt habt.') }}</p>
     {% else %}<form class="row" method="post" action="{{ url_for('answer_deal', link_id=e.id) }}" style="margin-top:var(--s3)">
-      <button type="submit" class="btn btn-primary btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Annehmen') }}</button></form>
+      <button class="btn btn-primary btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Annehmen') }}</button></form>
       <form class="row" method="post" action="{{ url_for('answer_deal', link_id=e.id) }}" style="margin-top:var(--s3)">
       <label>{{ _('Mein Gegenvorschlag') }} <span class="unit"><input type="number" name="price" min="0" max="10000" step="0.01" inputmode="decimal" required> {{ cur() }}</span></label>
-      <button type="submit" class="btn btn-sm" name="act" value="counter">{{ _('Senden') }}</button></form>{% endif %}
+      <button class="btn btn-sm" name="act" value="counter">{{ _('Senden') }}</button></form>{% endif %}
   {% elif e.deal == 'counter' %}<p style="margin:0"><span class="big mono">{{ money(e.price) }}</span> <span class="badge s-geplant">{{ _('Gegenvorschlag des Freundes') }}</span></p>
     {% if g.admin %}<form class="row" method="post" action="{{ url_for('answer_deal', link_id=e.id) }}" style="margin-top:var(--s3)">
-      <button type="submit" class="btn btn-primary btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Annehmen') }}</button></form>
+      <button class="btn btn-primary btn-sm" name="act" value="accept">{{ icon('check') }}{{ _('Annehmen') }}</button></form>
     {% else %}<p class="hint">{{ _('Die Werkstatt antwortet. Bis dahin wird nicht gedruckt.') }}</p>{% endif %}
   {% endif %}
   {% if g.admin and not e.paid and e.deal != 'agreed' %}<form class="row" method="post" action="{{ url_for('set_price', link_id=e.id) }}" style="margin-top:var(--s3)">
     <label>{{ _('Neues Angebot') }} <span class="unit"><input type="number" name="price" min="0" max="10000" step="0.01" inputmode="decimal" required> {{ cur() }}</span></label>
-    <button type="submit" class="btn btn-sm" name="offer" value="1">{{ _('Angebot senden') }}</button></form>
+    <button class="btn btn-sm" name="offer" value="1">{{ _('Angebot senden') }}</button></form>
     <p class="hint">{{ _('Der Freund bekommt eine Mail und antwortet im Auftrag. Gedruckt wird erst, wenn der Preis abgemacht ist.') }}</p>{% endif %}
 </section>{% endif %}{% endmacro %}
 
@@ -109,7 +109,7 @@
   <form method="post" action="{{ url_for('add_comment', link_id=e.id) }}" style="margin-top:var(--s3)">
     <label for="ctext" class="sr-only">{{ _('Nachricht') }}</label>
     <textarea id="ctext" name="text" maxlength="2000" required placeholder="{{ _('z. B. Geht das auch in Schwarz?') }}"></textarea>
-    <button type="submit" class="btn {{ 'btn-soft' if g.admin else 'btn-primary' }}" style="margin-top:var(--s3)">{{ icon('check') }}{{ _('Senden') }}</button>
+    <button class="btn {{ 'btn-soft' if g.admin else 'btn-primary' }}" style="margin-top:var(--s3)">{{ icon('check') }}{{ _('Senden') }}</button>
   </form>
 </section>
 {% endmacro %}
@@ -130,7 +130,7 @@
       {{ picker(options, skip=(e.filament, e.color)) }}
       <div class="row" style="margin-top:var(--s4)">
         <label style="flex:0 0 8rem">{{ _('Stückzahl') }} <input type="number" name="qty" min="1" max="{{ max_qty }}" value="{{ e.qty }}" inputmode="numeric" required></label>
-        <button type="submit" class="btn btn-primary">{{ icon('check') }}{{ _('Neu einreichen') }}</button></div>
+        <button class="btn btn-primary">{{ icon('check') }}{{ _('Neu einreichen') }}</button></div>
     </form>
     {% elif e.successor %}
     <a class="btn btn-primary" href="{{ url_for('entry', link_id=e.successor) }}" style="margin-top:var(--s4)">{{ icon('go') }}{{ _('Neu eingereicht als #{nr}', nr='%04d'|format(e.successor)) }}</a>
@@ -166,7 +166,7 @@
       {% if 'unterwegs' in nxt or e.status == 'unterwegs' %}<label style="display:block;margin-bottom:var(--s3)">{{ icon('truck') }} {{ _('Sendungsnummer oder Verfolgungs-Link') }} <small>{{ _('(wird mit „Unterwegs“ per Mail verschickt)') }}</small>
         <input type="text" name="tracking" maxlength="200" value="{{ e.tracking or '' }}" autocomplete="off"></label>{% endif %}
       <div class="row" style="flex-wrap:wrap;gap:var(--s3)">
-        {% for s in nxt %}<button type="submit" class="btn {{ 'btn-primary' if loop.first else '' }}" name="status" value="{{ s }}">{{ icon(STATUS_ICON[s]) }}{{ _('Annehmen') if s == 'geplant' else status_label(s) }}</button>{% endfor %}
+        {% for s in nxt %}<button class="btn {{ 'btn-primary' if loop.first else '' }}" name="status" value="{{ s }}">{{ icon(STATUS_ICON[s]) }}{{ _('Annehmen') if s == 'geplant' else status_label(s) }}</button>{% endfor %}
       </div>
       {% else %}<p class="hint" style="margin:0">{{ icon(STATUS_ICON[e.status]) }} {{ status_label(e.status) }}</p>{% endif %}
       {% if e.status in ('neu', 'geplant') %}
@@ -175,18 +175,18 @@
         <summary class="label-t" style="cursor:pointer">{{ icon('x') }} {{ _('Ablehnen') }}</summary>
         <p class="label-t" style="margin-top:var(--s3)">{{ _('Grund') }} <small>{{ _('(ein Klick genügt)') }}</small></p>
         <div class="reasons">
-          {% for r in reasons %}<button type="submit" class="reason-btn" name="reason" value="{{ r }}" formaction="{{ reject }}" title="{{ reason_text(r) }}"
+          {% for r in reasons %}<button class="reason-btn" name="reason" value="{{ r }}" formaction="{{ reject }}" title="{{ reason_text(r) }}"
             aria-pressed="{{ 'true' if e.status == 'abgelehnt' and e.reason == r else 'false' }}">{{ icon('x') }}{{ reason_short(r) }}</button>{% endfor %}
         </div>
         <label for="free" style="margin-top:var(--s4)">{{ _('Freitext') }} <small>{{ _('(sieht der Freund genau so)') }}</small></label>
         <div class="row"><span class="grow"><input id="free" name="free" maxlength="300" value="{{ free }}" placeholder="{{ _('z. B. Lass uns kurz telefonieren') }}"></span>
-          <button type="submit" class="btn" name="reason" value="" formaction="{{ reject }}">{{ icon('x') }}{{ _('Mit Freitext ablehnen') }}</button></div>
+          <button class="btn" name="reason" value="" formaction="{{ reject }}">{{ icon('x') }}{{ _('Mit Freitext ablehnen') }}</button></div>
       </details>
       {% endif %}
       <details style="margin-top:var(--s4)">
         <summary class="hint" style="cursor:pointer">{{ _('Status frei ändern (Korrektur)') }}</summary>
         <div class="segmented" role="group" aria-label="{{ _('Status') }}" style="margin-top:var(--s3)">
-          {% for s in statuses %}<button type="submit" name="status" value="{{ s }}" style="--sc:var(--{{ s }});--sb:var(--{{ s }}-bg)"
+          {% for s in statuses %}<button name="status" value="{{ s }}" style="--sc:var(--{{ s }});--sb:var(--{{ s }}-bg)"
             aria-pressed="{{ 'true' if e.status == s else 'false' }}"><span class="dotc">{{ icon(STATUS_ICON[s]) }}</span>{{ status_label(s) }}</button>{% endfor %}
         </div>
       </details>
@@ -203,10 +203,10 @@
           {% if p.dims %}<small class="mono">{{ dec(p.dims) }} mm</small>{% endif %}
           {% if g.admin %}<a href="{{ url_for('model_file', link_id=e.id, part=p.id, download=1) }}" title="{{ _('Datei herunterladen') }}" aria-label="{{ _('Datei herunterladen') }}">{{ icon('download') }}</a>
           {% if parts|length > 1 or e.url %}<form method="post" action="{{ url_for('delete_part', link_id=e.id, part_id=p.id) }}">
-            <button type="submit" class="btn" title="{{ _('Datei löschen') }}" aria-label="{{ _('Datei löschen') }}">{{ icon('x') }}</button></form>{% endif %}{% endif %}
+            <button class="btn" title="{{ _('Datei löschen') }}" aria-label="{{ _('Datei löschen') }}">{{ icon('x') }}</button></form>{% endif %}{% endif %}
         </li>{% endfor %}
       </ul>
-      {% if g.admin %}<button type="submit" class="btn" form="priced">{{ _('Auswahl speichern') }}</button>{% endif %}
+      {% if g.admin %}<button class="btn" form="priced">{{ _('Auswahl speichern') }}</button>{% endif %}
     </div>
     {% endif %}
     {% if live %}<figure class="card photo" id="livebild" style="margin-top:var(--s4)">
@@ -230,8 +230,8 @@
       <label class="grow">{{ _('Drucker') }}
         <select name="printer_id"><option value="">{{ _('Nicht zugewiesen') }}</option>
           {% for p in farm %}<option value="{{ p.id }}"{% if e.printer_id == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
-      <button type="submit" class="btn btn-soft">{{ _('Zuweisen') }}</button>
-      {% if suggestion %}<button type="submit" class="btn" name="suggested" value="{{ suggestion.id }}">{{ _('Vorschlag übernehmen: {name}', name=suggestion.name) }}</button>{% endif %}
+      <button class="btn btn-soft">{{ _('Zuweisen') }}</button>
+      {% if suggestion %}<button class="btn" name="suggested" value="{{ suggestion.id }}">{{ _('Vorschlag übernehmen: {name}', name=suggestion.name) }}</button>{% endif %}
     </form>
     {% endif %}
 
@@ -250,7 +250,7 @@
       {% for gc in gcodes %}
       <form class="gc-row{% if sendable %} gcode-send{% endif %}{% if gc.printed %} is-printed{% endif %}" method="post" action="{% if sendable %}{{ url_for('start_print', link_id=e.id) }}{% else %}{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}{% endif %}">
         <input type="hidden" name="gcode_id" value="{{ gc.id }}">
-        <button type="submit" class="btn btn-icon gc-done" name="done" value="{{ '0' if gc.printed else '1' }}" formaction="{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate aria-pressed="{{ 'true' if gc.printed else 'false' }}" title="{{ _('Gedruckt') }}" aria-label="{{ _('Gedruckt') }}: {{ gc.name }}">{{ icon('check') }}</button>
+        <button class="btn btn-icon gc-done" name="done" value="{{ '0' if gc.printed else '1' }}" formaction="{{ url_for('mark_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate aria-pressed="{{ 'true' if gc.printed else 'false' }}" title="{{ _('Gedruckt') }}" aria-label="{{ _('Gedruckt') }}: {{ gc.name }}">{{ icon('check') }}</button>
         <details class="gc-item"{% if gcodes|length == 1 %} open{% endif %}>
         <summary class="gc-file"><span class="mono">{{ gc.name }}</span>
           {% if gc.printed %}<span class="hint gc-badge">{{ icon('check') }}{{ _('Gedruckt: {when}', when=gc.printed) }}</span>
@@ -258,9 +258,9 @@
         <div class="gc-body">
         {% if sendable and cfs and cfs.ok %}<div class="gc-slots">{{ slot_rows(gc.tools, gc, 'slots', cfs.slots, e.color_hex) }}</div>{% endif %}
         <div class="gc-act">
-          {% if sendable and (not cfs or cfs.ok) %}<button type="submit" class="btn btn-icon btn-soft" title="{{ _('An den Drucker senden') }}" aria-label="{{ _('An den Drucker senden') }}: {{ gc.name }}">{{ icon('go') }}</button>{% endif %}
+          {% if sendable and (not cfs or cfs.ok) %}<button class="btn btn-icon btn-soft" title="{{ _('An den Drucker senden') }}" aria-label="{{ _('An den Drucker senden') }}: {{ gc.name }}">{{ icon('go') }}</button>{% endif %}
           <a class="btn btn-icon" href="{{ url_for('download_gcode', link_id=e.id, gcode_id=gc.id) }}" title="{{ _('Herunterladen') }}" aria-label="{{ _('Herunterladen') }}: {{ gc.name }}">{{ icon('download') }}</a>
-          <button type="submit" class="btn btn-icon" formaction="{{ url_for('delete_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate title="{{ _('G-code entfernen') }}" aria-label="{{ _('G-code entfernen') }}: {{ gc.name }}">{{ icon('trash') }}</button>
+          <button class="btn btn-icon" formaction="{{ url_for('delete_gcode', link_id=e.id, gcode_id=gc.id) }}" formnovalidate title="{{ _('G-code entfernen') }}" aria-label="{{ _('G-code entfernen') }}: {{ gc.name }}">{{ icon('trash') }}</button>
         </div>
         </div>
         </details>
@@ -273,7 +273,7 @@
       <form method="post" action="{{ url_for('save_gcode', link_id=e.id) }}" enctype="multipart/form-data">
         <input type="file" name="gcode" accept=".gcode,application/octet-stream" multiple required aria-label="{{ _('G-code-Dateien hinzufügen') }}">
         <p class="hint">{{ _('Mehrere Dateien möglich, z. B. eine je Druckplatte. Eine Datei mit gleichem Namen wird ersetzt.') }}</p>
-        <button type="submit" class="btn btn-sm btn-soft">{{ icon('upload') }}{{ _('Hochladen') }}</button>
+        <button class="btn btn-sm btn-soft">{{ icon('upload') }}{{ _('Hochladen') }}</button>
       </form></details>
     {% endmacro %}
     {% if g.admin and e.status != 'abgelehnt' and not sendable %}
@@ -302,7 +302,7 @@
         </div>
         <p class="hint">{{ _('Fach im CFS. Die Zuordnung gilt nur für diesen Druck.') }}</p>
         {% endif %}
-        {% if not cfs or cfs.ok %}<button type="submit" class="btn btn-sm btn-soft" style="margin-top:var(--s3)">{{ icon('go') }}{{ _('An den Drucker senden') }}</button>{% endif %}
+        {% if not cfs or cfs.ok %}<button class="btn btn-sm btn-soft" style="margin-top:var(--s3)">{{ icon('go') }}{{ _('An den Drucker senden') }}</button>{% endif %}
       </form></details>
       <p class="hint" style="margin-top:var(--s3)">{{ _('G-code aus Creality Print (.gcode, bis 100 MB). Das CFS-Fach gilt nur für diesen Druck. Der Auftrag bleibt auf „geplant“, bis du ihn als gedruckt markierst.') }}</p>
       {% if cfs and cfs.ok %}<script src="{{ url_for('static', filename='cfs.js') }}" defer></script>{% endif %}
@@ -325,13 +325,13 @@
         {% if e.url %}<a class="btn btn-wide" href="{{ e.url }}" rel="noopener noreferrer" target="_blank">{{ icon('external') }}{{ _('Link öffnen') }}</a>{% endif %}
         {% if can_repeat %}<form method="post" action="{{ url_for('repeat', link_id=e.id) }}" class="row">
           <label style="flex:0 0 5.5rem">{{ _('Stückzahl') }} <input type="number" name="qty" min="1" max="{{ max_qty }}" value="{{ e.qty }}" inputmode="numeric" required></label>
-          <button type="submit" class="btn btn-wide" style="flex:1;align-self:flex-end">{{ icon('rotate') }}{{ _('Nochmal drucken') }}</button></form>{% endif %}
+          <button class="btn btn-wide" style="flex:1;align-self:flex-end">{{ icon('rotate') }}{{ _('Nochmal drucken') }}</button></form>{% endif %}
         {% if tip and not g.admin and e.status in PRINTED %}<a class="btn btn-wide" href="{{ tip }}" target="_blank" rel="noopener noreferrer">{{ icon('heart') }}{{ _('Trinkgeld geben') }} {{ icon('external') }}</a>{% endif %}
         {% if g.admin %}<form method="post" action="{{ url_for('archive') }}">
           <input type="hidden" name="id" value="{{ e.id }}"><input type="hidden" name="next" value="{{ url_for('entry', link_id=e.id) }}">
           {% if e.archived %}<p class="hint">{{ icon('archive') }} {{ _('Archiviert am {at}', at=e.archived) }}</p>
-          <button type="submit" class="btn btn-wide" name="action" value="restore">{{ icon('back') }}{{ _('Zurückholen') }}</button>
-          {% else %}<button type="submit" class="btn btn-wide" name="action" value="archive">{{ icon('archive') }}{{ _('Archivieren') }}</button>{% endif %}
+          <button class="btn btn-wide" name="action" value="restore">{{ icon('back') }}{{ _('Zurückholen') }}</button>
+          {% else %}<button class="btn btn-wide" name="action" value="archive">{{ icon('archive') }}{{ _('Archivieren') }}</button>{% endif %}
         </form>{% endif %}
       </div>
     </div>
@@ -341,7 +341,7 @@
       <form method="post" action="{{ url_for('rename', link_id=e.id) }}">
         <label for="newtitle">{{ _('Titel') }}</label>
         <input id="newtitle" name="title" maxlength="200" value="{{ e.title }}" required>
-        <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
+        <button class="btn" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
       </form>
     </details>
     <details class="card">
@@ -349,7 +349,7 @@
       <form method="post" enctype="multipart/form-data" action="{{ url_for('replace_image', link_id=e.id) }}">
         <label for="img">{{ _('Neues Bild') }} <small>{{ _('(JPG, PNG, GIF oder WebP, bis 5 MB; oder mit Strg+V einfügen)') }}</small></label>
         <input id="img" type="file" name="image" accept="image/jpeg,image/png,image/gif,image/webp" required>
-        <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Bild ersetzen') }}</button>
+        <button class="btn" style="margin-top:var(--s3)">{{ _('Bild ersetzen') }}</button>
       </form>
     </details>
 
@@ -364,7 +364,7 @@
         {% if options %}{{ picker(options, now_pick.v) }}{% endif %}
         <label for="edit-qty" style="margin-top:var(--s3)">{{ _('Stückzahl') }}</label>
         <input id="edit-qty" type="number" name="qty" min="1" max="{{ max_qty }}" value="{{ e.qty }}" inputmode="numeric" required>
-        <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Änderungen speichern') }}</button>
+        <button class="btn" style="margin-top:var(--s3)">{{ _('Änderungen speichern') }}</button>
       </form>
     </details>
     {% endif %}
@@ -373,7 +373,7 @@
       <summary>{{ icon('trash') }}{{ _('Auftrag löschen') }}</summary>
       <form method="post" action="{{ url_for('cancel_order', link_id=e.id) }}">
         <p class="hint">{{ _('Der Auftrag und seine Dateien werden endgültig gelöscht. Die Werkstatt bekommt eine Meldung.') }}</p>
-        <button type="submit" class="btn">{{ _('Endgültig löschen') }}</button>
+        <button class="btn">{{ _('Endgültig löschen') }}</button>
       </form>
     </details>
     {% endif %}
@@ -384,14 +384,14 @@
     <form class="card" method="post" action="{{ url_for('save_note', link_id=e.id) }}">
       <label for="note">{{ icon('file') }} {{ _('Interne Notiz') }} <small>{{ _('(sieht nur die Werkstatt)') }}</small></label>
       <textarea id="note" name="note" maxlength="2000" placeholder="{{ _('z. B. 0,2 mm, mit Stützen, Platte 2') }}">{{ e.note or '' }}</textarea>
-      <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
+      <button class="btn" style="margin-top:var(--s3)">{{ _('Speichern') }}</button>
     </form>
     <details class="card"{% if e.status == 'geplant' and not e.photo %} open{% endif %}>
       <summary>{{ icon('image') }}{{ _('Foto ersetzen') if e.photo else _('Foto vom fertigen Druck') }}</summary>
       <form method="post" enctype="multipart/form-data" action="{{ url_for('save_photo', link_id=e.id) }}">
         <label for="photo">{{ _('Der Freund sieht es im Auftrag und bekommt es mit der Mail „Gedruckt“.') }} <small>{{ _('(JPG, PNG, GIF oder WebP, bis 5 MB)') }}</small></label>
         <input id="photo" type="file" name="photo" accept="image/jpeg,image/png,image/gif,image/webp" required>
-        <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Foto hochladen') }}</button>
+        <button class="btn" style="margin-top:var(--s3)">{{ _('Foto hochladen') }}</button>
       </form>
     </details>
     <details class="card">
@@ -400,7 +400,7 @@
         <label for="mdl">{{ _('STL, 3MF oder STEP') }} <small>{{ _('(bis 100 MB)') }}</small></label>
         <input id="mdl" type="file" name="model" accept=".stl,.3mf,.step,.stp" multiple required data-bed="{{ beds|map('join', ',')|join(';') }}">
         <p id="mdl-check" class="check" aria-live="polite" style="white-space:pre-line"></p>
-        <button type="submit" class="btn" style="margin-top:var(--s3)">{{ _('Datei hinterlegen') }}</button>
+        <button class="btn" style="margin-top:var(--s3)">{{ _('Datei hinterlegen') }}</button>
       </form>
     </details>
     {% endif %}

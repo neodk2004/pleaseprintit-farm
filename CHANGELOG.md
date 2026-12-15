@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- The search field is marked up as a search area, and every button and form states its type and target.
+- The search field is marked up as a search area.
 
 ### Fixed
 - Order page: the live picture, the photo of the finished print and the time-lapse reserve their space before they load, and the time-lapse shows a preview picture.

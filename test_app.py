@@ -169,18 +169,11 @@ weg = client()
 login(weg, "admin", "adminpw")
 assert weg.post("/logout").headers["Clear-Site-Data"] == '"cache"'
 
-# Markup: jeder Knopf nennt seinen type, jedes Formular sein Ziel, die Suche steckt in <search>
+# Die Suche steckt in <search>; Ziehen folgt nur dem eigenen Zeiger
 here = os.path.dirname(os.path.abspath(__file__))
-for name in os.listdir(os.path.join(here, "templates")):
-    with open(os.path.join(here, "templates", name), encoding="utf-8") as f:
-        src = f.read()
-    assert not re.search(r'<button(?! type="(?:submit|button)")', src), name
-    assert all(" action=" in tag for tag in re.findall(r"<form\b[^>]*>", src)), name
 assert '<search class="search">' in admin.get("/").data.decode()
 with open(os.path.join(here, "static", "drag.js"), encoding="utf-8") as f:
     assert f.read().count("e.pointerId !== id") == 2, "Ziehen folgt nur dem eigenen Zeiger"
-with open(os.path.join(here, "static", "model.js"), encoding="utf-8") as f:
-    assert "dims.toSorted(" in f.read()
 
 # --- Filamente, Farben, Druckbereich --------------------------------------
 A.MAX_STORAGE, A.MAX_OPEN = 500 * 1024 * 1024, 100

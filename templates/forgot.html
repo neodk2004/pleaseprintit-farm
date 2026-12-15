@@ -13,7 +13,7 @@
 <form method="post" action="{{ url_for('forgot') }}">
   <div class="field"><label for="who">{{ _('Name oder E-Mail') }}</label>
     <input id="who" name="who" required autofocus autocomplete="username" autocapitalize="none" maxlength="200"></div>
-  <button type="submit" class="btn btn-primary btn-wide">{{ icon('mail') }}{{ _('Link schicken') }}</button>
+  <button class="btn btn-primary btn-wide">{{ icon('mail') }}{{ _('Link schicken') }}</button>
 </form>
 <p class="hint" style="margin-top:var(--s4)">{{ _('Keine E-Mail hinterlegt? Die Werkstatt kann dir einen Passwort-Link schicken.') }}</p>
 {% else %}

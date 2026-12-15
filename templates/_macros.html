@@ -36,7 +36,7 @@
 {# Sprachwahl: unten auf jeder Seite; merkt sich die Wahl im Cookie und im Konto #}
 {% macro langs() %}<form class="langs" method="post" action="{{ url_for('set_lang') }}" aria-label="{{ _('Sprache') }}">
   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
-  {%- for code, label in languages.items() %}<button type="submit" name="lang" value="{{ code }}" lang="{{ code }}" title="{{ label }}"{% if code == g.lang %} aria-current="true"{% endif %}>{{ code|upper }}</button>{% endfor -%}
+  {%- for code, label in languages.items() %}<button name="lang" value="{{ code }}" lang="{{ code }}" title="{{ label }}"{% if code == g.lang %} aria-current="true"{% endif %}>{{ code|upper }}</button>{% endfor -%}
 </form>{% endmacro %}
 
 {% set HEART = "M32 56c-10.5-7-11.8-12.4-8.6-15.4 2.7-2.5 6.6-1.6 8.6 1.6 2-3.2 5.9-4.1 8.6-1.6 3.2 3 1.9 8.4-8.6 15.4z" %}
