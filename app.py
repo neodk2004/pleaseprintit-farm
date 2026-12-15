@@ -1142,6 +1142,10 @@ def security_headers(r):
                                                 "object-src 'none'; base-uri 'none'")
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "same-origin"
+    r.headers["Cross-Origin-Opener-Policy"] = "same-origin-allow-popups"
+    # Das Symbol der Push-Nachricht (ntfy_message) lädt auch die ntfy-Web-App von fremder Herkunft
+    r.headers["Cross-Origin-Resource-Policy"] = "cross-origin" if request.path == "/static/icon-192.png" else "same-origin"
+    r.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
     if app.config["SESSION_COOKIE_SECURE"]:
         r.headers["Strict-Transport-Security"] = "max-age=31536000"   # Browser nutzen nur noch HTTPS
     return r
@@ -1447,7 +1451,10 @@ def create_sso_user(con, info, ident):
 @app.post("/logout")
 def logout():
     session.clear()
-    return redirect(url_for("index", autologin=0) if OIDC_AUTOLOGIN and OIDC_ISSUER else url_for("index"))
+    r = redirect(url_for("index", autologin=0) if OIDC_AUTOLOGIN and OIDC_ISSUER else url_for("index"))
+    # Nur "cache": "cookies" löscht auch die Cookies aller Nachbar-Subdomains (z. B. SSO), "storage" die Hell/Dunkel-Wahl
+    r.headers["Clear-Site-Data"] = '"cache"'
+    return r
 
 
 @app.route("/invite/<token>", methods=["GET", "POST"])
@@ -1835,6 +1842,7 @@ def entry(link_id):
     seen = moonraker.cached_status(watching["url"], watching["key"]) if watching else {}
     page["live"] = bool(seen.get("ok") and seen.get("state") in ("printing", "paused")
                         and camera.leaf(seen.get("filename")) == wanted)
+    page["photo_size"] = photo_size(e["photo"]) if e["photo"] else None
     return render_template("detail.html", **page)
 
 
@@ -2586,6 +2594,18 @@ def run_camera():
         except Exception:
             app.logger.exception("Kamera-Standbild fehlgeschlagen")
         time.sleep(15)
+
+
+def photo_size(name):
+    """(Breite, Höhe) eines Fotos, so wie der Browser es dreht (EXIF); None, wenn es nicht lesbar ist."""
+    try:
+        with Image.open(os.path.join(IMAGES, name)) as im:
+            w, h = im.size
+            # bei PNG müsste Pillow für EXIF das ganze Bild dekodieren
+            turned = im.format != "PNG" and im.getexif().get(0x0112) in (5, 6, 7, 8)
+            return (h, w) if turned else (w, h)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
 
 
 @app.get("/entry/<int:link_id>/camera")
