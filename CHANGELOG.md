@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Reject non-finite numeric settings instead of saving values that break pages.
+- Ignore invalid or oversized numeric IDs in filters and forms without server errors.
+- Ignore dates with non-ASCII digits in order filters.
+- Show a log reference when a server error occurs.
+- Return a not-found page for order IDs outside SQLite's integer range.
+- Reject malformed order and settings URLs with the existing error messages.
+- Leave the volume unknown when a 3MF file has corrupt compressed data.
+- Ignore malformed CFS box and material IDs.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.

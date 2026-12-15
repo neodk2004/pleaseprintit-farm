@@ -82,7 +82,10 @@ def parse_slots(info):
             continue
         box_id = box.get("id")
         if isinstance(box_id, str) and box_id.isdigit():
-            box_id = int(box_id)
+            try:
+                box_id = int(box_id)
+            except ValueError:
+                continue
         if not isinstance(box_id, int) or not 1 <= box_id <= 4:
             continue
         for material in box.get("materials") or []:
@@ -90,7 +93,10 @@ def parse_slots(info):
                 continue
             mid = material.get("id")
             if isinstance(mid, str) and mid.isdigit():
-                mid = int(mid)
+                try:
+                    mid = int(mid)
+                except ValueError:
+                    continue
             if not isinstance(mid, int) or not 0 <= mid <= 3:
                 continue
             kind = material.get("type") if isinstance(material.get("type"), str) else ""

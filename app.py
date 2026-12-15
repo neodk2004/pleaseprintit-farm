@@ -81,7 +81,7 @@ INVITE_DAYS = 7
 INVITE_LEN = 5
 INVITE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # ohne Verwechsler 0/o, 1/l/i
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
-DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
 def db():
@@ -303,6 +303,8 @@ def flow(con, e):
 
 def get_entry(con, link_id):
     """Auftrag laden; Freunde bekommen nur ihre eigenen (fremde sehen aus wie nicht vorhanden)."""
+    if not 0 <= link_id <= 2 ** 63 - 1:
+        abort(404)
     row = con.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
     if not row or (not g.admin and row["user_id"] != g.user["id"]):
         abort(404)
@@ -772,7 +774,7 @@ def save_assign():
 
 @app.post("/settings/printers/<int:pid>/colors")
 def save_printer_colors(pid):
-    ids = [int(i) for i in request.form.getlist("color") if i.isdigit()]
+    ids = [n for i in request.form.getlist("color") if (n := parse_id(i)) is not None]
     with db() as con:
         if not con.execute("SELECT 1 FROM printers WHERE id = ?", (pid,)).fetchone():
             abort(404)
@@ -825,10 +827,22 @@ def filament_options(con, empty=None):
     return out
 
 
+def parse_id(value):
+    """Dezimale SQLite-ID oder None bei ungültiger oder zu großer Zahl."""
+    if not value.isdecimal():
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if number <= 2 ** 63 - 1 else None
+
+
 def parse_choice(con, value):
     """Auswahl 'c:<farbe>' oder 'r:<filament>' → (filament, farbe, hex). None, wenn ungültig."""
     kind_, _sep, ident = (value or "").partition(":")
-    if not ident.isdigit():
+    ident = parse_id(ident)
+    if ident is None:
         return None
     if kind_ == "c":
         r = con.execute("SELECT f.name AS f, c.name AS c, c.hex FROM colors c JOIN filaments f ON f.id = c.filament_id "
@@ -848,7 +862,10 @@ MAX_PARTS = 20   # 3D-Dateien pro Auftrag
 def parse_qty(form):
     """Stückzahl 1–MAX_QTY; Unsinn wird zu 1."""
     v = form.get("qty", "1").strip()
-    return min(max(int(v), 1), MAX_QTY) if v.isdigit() else 1
+    try:
+        return min(max(int(v), 1), MAX_QTY) if v.isdecimal() else 1
+    except ValueError:
+        return 1
 
 
 def parse_dims(form):
@@ -994,7 +1011,12 @@ def form_num(name, lo, hi, msg=None, digits=2):
     """Zahl aus dem Formular (Komma oder Punkt), auf lo…hi begrenzt und gerundet. Leer = None, keine Zahl = Fehlerseite."""
     v = request.form.get(name, "").strip().replace(",", ".")
     try:
-        return round(min(max(float(v), lo), hi), digits) if v else None
+        if not v:
+            return None
+        number = float(v)
+        if not isfinite(number):
+            raise ValueError
+        return round(min(max(number, lo), hi), digits)
     except ValueError:
         abort(400, msg or _("Bitte eine Zahl eingeben."))
 
@@ -1472,16 +1494,16 @@ def index():
         where.append("l.status = ?")
         args.append(f["status"])
     if g.admin:
-        if f.get("user", "").isdigit():
+        if (user_id := parse_id(f.get("user", ""))) is not None:
             where.append("l.user_id IS ?")
-            args.append(int(f["user"]) or None)  # 0 = eigene Aufträge des Administrators
+            args.append(user_id or None)  # 0 = eigene Aufträge des Administrators
         if f.get("kind") == "link":
             where.append("l.file IS NULL")
         elif f.get("kind") == "file":
             where.append("l.file IS NOT NULL")
-        if f.get("drucker", "").isdigit():
+        if (printer_id := parse_id(f.get("drucker", ""))) is not None:
             where.append("l.printer_id IS ?")
-            args.append(int(f["drucker"]) or None)  # 0 = nicht zugewiesen
+            args.append(printer_id or None)  # 0 = nicht zugewiesen
         if q := f.get("q", "").strip():
             where.append("(l.title LIKE ? OR l.url LIKE ? OR l.file_name LIKE ? OR u.name LIKE ?)")
             args += [f"%{q}%"] * 4
@@ -1533,7 +1555,7 @@ def index():
 @app.post("/archive")
 def archive():
     """Aufträge ins Archiv legen oder zurückholen: einzeln vom Auftrag aus oder mehrere aus der Liste."""
-    ids = [int(i) for i in request.form.getlist("id") if i.isdigit()]
+    ids = [n for i in request.form.getlist("id") if (n := parse_id(i)) is not None]
     with db() as con:
         stamp = "" if request.form.get("action") == "restore" else now(con)
         con.executemany("UPDATE links SET archived = ? WHERE id = ?", [(stamp, i) for i in ids])
@@ -1566,7 +1588,7 @@ def create_order():
     if DEMO and url:
         return new_page(_("In der Demo bitte eine 3D-Datei hochladen, Links sind gesperrt."), 400)
     # nur http/https, damit kein "javascript:"-Link gespeichert werden kann
-    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+    if url and not valid_http_url(url):
         return new_page(_("Bitte einen Link mit http:// oder https:// eingeben."), 400)
     with db() as con:
         choice = parse_choice(con, request.form.get("choice"))
@@ -1699,6 +1721,13 @@ def friendly_error(err):
                404: _("Diese Seite oder dieser Auftrag existiert nicht (mehr)."),
                405: _("Diese Aktion ist hier nicht möglich."),
                409: _("Das wurde schon erledigt.")}
+    if err.code >= 500:
+        reference = secrets.token_hex(8)
+        original = getattr(err, "original_exception", None)
+        app.logger.error("Fehlerreferenz %s", reference,
+                         exc_info=(type(original), original, original.__traceback__) if original else None)
+        text = _("Ein Serverfehler ist aufgetreten. Protokollreferenz: {reference}", reference=reference)
+        return render_template("error.html", text=text, code=err.code), err.code
     # eigene Texte (abort(400, "…")) sind schon übersetzt; die Standardtexte von Werkzeug ersetzen wir
     text = err.description if err.code in (400, 403, 409) and err.description not in (type(err).description, None) \
         else general.get(err.code, _("Es ist ein Fehler aufgetreten. Bitte versuche es noch einmal."))
@@ -3373,10 +3402,23 @@ def save_legal():
     return redirect(url_for("settings", tab="rechtliches"))
 
 
+def parse_url(url):
+    """Adresse lesen; fehlerhafte IPv6-Adressen sind ungültig."""
+    try:
+        return urlparse(url)
+    except ValueError:
+        return None
+
+
+def valid_http_url(url):
+    p = parse_url(url)
+    return bool(p and p.scheme in ("http", "https") and p.hostname)
+
+
 def valid_tip(url):
     """Trinkgeld-Link: nur https mit echtem Rechnernamen, sonst None. Leer = kein Knopf."""
-    p = urlparse(url)
-    return url if p.scheme == "https" and p.hostname and "." in p.hostname and not p.username else None
+    p = parse_url(url)
+    return url if p and p.scheme == "https" and p.hostname and "." in p.hostname and not p.username else None
 
 
 @app.post("/settings/tip")
@@ -3459,7 +3501,7 @@ BAMBUDDY_SYNC = threading.Lock()
 @app.post("/settings/bambuddy")
 def save_bambuddy():
     url = request.form.get("bambuddy_url", "").strip().rstrip("/")[:300]
-    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+    if url and not valid_http_url(url):
         abort(400, _("Bitte einen Link mit http:// oder https:// eingeben."))
     with db() as con:
         clear = request.form.get("clear_key")
@@ -3815,7 +3857,7 @@ def delete_printer(pid):
 @app.post("/settings/spoolman")
 def save_spoolman():
     url = request.form.get("spoolman_url", "").strip().rstrip("/")[:300]
-    if url and (urlparse(url).scheme not in ("http", "https") or not urlparse(url).hostname):
+    if url and not valid_http_url(url):
         abort(400, _("Bitte einen Link mit http:// oder https:// eingeben."))
     with db() as con:
         if url != text_setting(con, "spoolman_url"):   # neue Adresse: erst wieder von Hand importieren, dann gilt der Zeitplan

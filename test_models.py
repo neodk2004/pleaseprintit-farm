@@ -1,5 +1,6 @@
 """Selbsttest für models.py: python test_models.py"""
 import os
+import io
 import struct
 import tempfile
 import zipfile
@@ -14,6 +15,20 @@ assert fits((999, 10, 10), (0, 0, 0)), "keine Grenze"
 assert not fits((10, 10, 300), (0, 0, 250)) and fits((500, 10, 200), (0, 0, 250))
 
 d = tempfile.mkdtemp()
+
+# Defekte Deflate-Daten dürfen die Volumenmessung nicht abbrechen.
+raw_zip = io.BytesIO()
+with zipfile.ZipFile(raw_zip, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("3D/3dmodel.model", b"<model>" + b"<x/>" * 200000 + b"</model>")
+raw = bytearray(raw_zip.getvalue())
+with zipfile.ZipFile(io.BytesIO(raw)) as z:
+    info = z.infolist()[0]
+raw[info.header_offset + 30 + len(info.filename) + len(info.extra) + 3] ^= 0xFF
+corrupt = os.path.join(d, "defekt.3mf")
+with open(corrupt, "wb") as f:
+    f.write(raw)
+assert model_kind(corrupt) == "3mf"
+assert volume_cm3(corrupt, "3mf") is None
 
 
 def file(name, data):

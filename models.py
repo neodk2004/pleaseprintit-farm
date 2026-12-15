@@ -2,6 +2,7 @@
 import struct
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 MAX_MODEL = 100 * 1024 * 1024           # 100 MB pro Datei
 MAX_3MF_UNPACKED = 500 * 1024 * 1024    # 3MF ist ein ZIP: Schutz vor "Zip-Bomben" beim Entpacken im Browser
@@ -79,7 +80,7 @@ def volume_cm3(path, kind):
                                 verts = []
                             if stack:
                                 del stack[-1][-1]   # fertiges Element sofort aus dem Baum werfen (Speicher)
-    except (ValueError, IndexError, TypeError, struct.error, zipfile.BadZipFile, ET.ParseError):
+    except (ValueError, IndexError, TypeError, struct.error, zipfile.BadZipFile, zlib.error, ET.ParseError):
         return None
     return abs(total) / 6 / 1000
 
