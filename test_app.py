@@ -2172,6 +2172,18 @@ assert rows[1][4] == "1=ext", "ersetzte Datei behält ihre Fachzuordnung"
 with patch.object(A, "MAX_GCODES", 2):
     assert admin.post(f"/entry/{k2_id}/gcode", data=gcode_upload("drei.gcode"),
                       content_type="multipart/form-data").status_code == 400
+# Die relevanten Datenbankzugriffe müssen unter der Schreibsperre laufen.
+real_db = A.db
+sperren = {}
+def db_mit_sperrenpruefung():
+    con = real_db()
+    def pruefen(sql_text):
+        for befehl in ("SELECT name FROM gcodes", "INSERT INTO gcodes", "UPDATE links SET print_file"):
+            if sql_text.startswith(befehl):
+                sperren.setdefault(befehl, []).append(A.WRITE._is_owned())
+    con.set_trace_callback(pruefen)
+    return con
+
 # Zwei Uploads erreichen die letzte freie Stelle zeitversetzt.
 real_filaments = A.creality.filaments
 inner_status = []
@@ -2183,8 +2195,11 @@ def upload_during_parse(data):
     return real_filaments(data)
 
 before = set(os.listdir(A.MODELS))
-with patch.object(A, "MAX_GCODES", 3), patch.object(A.creality, "filaments", side_effect=upload_during_parse):
+with patch.object(A, "db", side_effect=db_mit_sperrenpruefung), patch.object(A, "MAX_GCODES", 3), \
+        patch.object(A.creality, "filaments", side_effect=upload_during_parse):
     outer = admin.post(f"/entry/{k2_id}/gcode", data=gcode_upload("langsam.gcode"), content_type="multipart/form-data")
+assert sperren.get("SELECT name FROM gcodes") and all(sperren["SELECT name FROM gcodes"]), "VULN-028: Prüfung ohne Schreibsperre"
+assert sperren.get("INSERT INTO gcodes") and all(sperren["INSERT INTO gcodes"]), "VULN-028: Einfügen ohne Schreibsperre"
 if inner_status != [302] or outer.status_code != 400 or len(gcode_rows()) != 3:
     race_failures.append("VULN-028: parallele Uploads überschreiten das Limit")
 for extra in gcode_rows()[2:]:
@@ -2389,10 +2404,12 @@ with patch.object(A.moonraker, "upload", side_effect=read_sent) as uploaded, \
 def reassign_during_upload(_base, _key, _name, _path):
     assert admin.post(f"/entry/{k2_id}/printer", data={"printer_id": K2P}).status_code == 302
 
-with patch.object(A.moonraker, "upload", side_effect=reassign_during_upload), \
+with patch.object(A, "db", side_effect=db_mit_sperrenpruefung), \
+        patch.object(A.moonraker, "upload", side_effect=reassign_during_upload), \
         patch.object(A.moonraker, "gcode_root", return_value="/gcodes"), patch.object(A.creality, "begin"):
     assert admin.post(f"/entry/{k2_id}/print", data=gcode_form(**{"slot-1": "ext"}),
                       content_type="multipart/form-data").status_code == 302
+assert sperren.get("UPDATE links SET print_file") and all(sperren["UPDATE links SET print_file"]), "VULN-012: Zuordnung ohne Schreibsperre"
 if sql("SELECT printer_id FROM links WHERE id = ?", k2_id)[0][0] != P2:
     race_failures.append("VULN-012: gestarteter Drucker und Zuordnung stimmen nicht überein")
 sql("UPDATE links SET printer_id = ? WHERE id = ?", P2, k2_id)
