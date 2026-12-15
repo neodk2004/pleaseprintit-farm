@@ -3148,11 +3148,9 @@ RESTORE_NAME = re.compile(r"^(images|models)/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 
 def confirm_admin_password():
     """Die Sicherung enthält alle Konten: Eine offene Sitzung allein genügt nicht."""
-    ip = request.remote_addr
-    if too_many_fails(ip, "confirm") or too_many_fails(None, "confirm"):
+    if too_many_fails(None, "confirm"):   # nur mit Admin-Sitzung erreichbar: ein gemeinsamer Zähler genügt
         abort(429)
     if not hmac.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
-        fail(ip, "confirm")
         fail(None, "confirm")
         abort(403, _("Das Passwort stimmt nicht."))
 
