@@ -99,7 +99,7 @@ with zipfile.ZipFile(raw_zip, "w", zipfile.ZIP_LZMA) as z:
     z.writestr("Metadata/thumbnail.png", b"\x89PNG\r\n\x1a\n" * 50)
 raw = bytearray(raw_zip.getvalue())
 for i in z.infolist():
-    raw[i.header_offset + 30 + len(i.filename) + 12] ^= 0xFF
+    raw[i.header_offset + 30 + len(i.filename) + i.compress_size // 2] ^= 0xFF   # mitten in die LZMA-Daten
 p = file("lzma.3mf", raw)
 assert model_kind(p) == "3mf" and volume_cm3(p, "3mf") is None and embedded_thumbnail(p, 10000) is None
 raw_zip = io.BytesIO()
