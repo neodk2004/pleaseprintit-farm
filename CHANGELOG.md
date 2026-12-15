@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- Limit repeated login, invitation and backup password attempts across forwarded addresses.
+- Keep password reset requests from blocking sign-in attempts.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.
