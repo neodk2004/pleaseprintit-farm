@@ -73,6 +73,66 @@ assert 'name="next" value="/entry/7"' in client().get("/?next=/entry/7").data.de
 r = anna.post("/orders", data={"model": (io.BytesIO(STL), "teil.stl")}, content_type="multipart/form-data")
 assert r.status_code == 302
 anna_id = int(r.headers["Location"].rsplit("/", 1)[1])
+
+# Ungültige Eingaben dürfen weder Aufträge noch Einstellungen unlesbar machen.
+def regress_002():
+    for field in ("fill", "archive_days", "max_open"):
+        for value in ("nan", "inf", "-inf"):
+            assert admin.post("/settings/bed", data={field: value}).status_code == 400
+    assert admin.get("/").status_code == 200
+
+
+def regress_007():
+    for value in ("²", str(2 ** 63), "9" * 5000):
+        assert anna.post(f"/entry/{anna_id}/edit", data={"title": "x", "choice": "c:" + value}).status_code == 400
+        assert admin.get("/", query_string={"user": value}).status_code == 200
+        assert admin.get("/", query_string={"drucker": value}).status_code == 200
+        assert admin.post("/archive", data={"id": value}).status_code == 302
+        assert admin.post("/settings/printers/1/colors", data={"color": value}).status_code == 302
+        assert A.parse_qty({"qty": value}) in (1, A.MAX_QTY)
+
+
+def regress_009():
+    assert A.DATE_RE.fullmatch("2026-12-15")
+    assert not A.DATE_RE.fullmatch("２０２６-１２-１５")
+
+
+def regress_014():
+    with patch.object(A, "get_entry", side_effect=RuntimeError("geheimer Fehler")), \
+            patch.object(A.app.logger, "error") as log:
+        response = anna.get(f"/entry/{anna_id}")
+    body = response.get_data(as_text=True)
+    assert response.status_code == 500 and "Protokoll" in body and "geheimer Fehler" not in body
+    reference = re.search(r"[0-9a-f]{16}", body)
+    assert reference and any(reference.group() in str(call) for call in log.call_args_list)
+
+
+def regress_023():
+    for value in (2 ** 63, 2 ** 63 - 1):
+        assert anna.get(f"/entry/{value}").status_code == 404
+        assert anna.post(f"/entry/{value}/comment", data={"text": "x"}).status_code == 404
+
+
+def regress_024():
+    for url in ("http://[a/", "http://[::1/"):
+        assert anna.post("/orders", data={"url": url}).status_code == 400
+
+
+def regress_031():
+    for path, field in (("/settings/bambuddy", "bambuddy_url"),
+                        ("/settings/spoolman", "spoolman_url"), ("/settings/tip", "tip_url")):
+        for url in ("http://[a/", "http://[::1/"):
+            assert admin.post(path, data={field: url}).status_code == 400
+
+
+regression_failures = []
+for check in (regress_002, regress_007, regress_009, regress_014, regress_023, regress_024, regress_031):
+    try:
+        check()
+    except Exception as exc:
+        regression_failures.append(f"{check.__name__}: {type(exc).__name__}: {exc}")
+assert not regression_failures, "\n".join(regression_failures)
+
 anna.post(f"/links/{anna_id}/image", data={"image": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"\0" * 20), "v.png")},
           content_type="multipart/form-data")
 assert anna.get(f"/entry/{anna_id}").status_code == 200
@@ -972,6 +1032,8 @@ o4 = pay_order(dora)
 assert paid(o4) == 0 and status(o4, "geplant") == 400
 assert admin.post(f"/users/{did}/credit", data={"amount": "1"}).status_code == 302 and paid(o4) == 0 and bal() == 1.0
 assert admin.post(f"/users/{did}/credit", data={"amount": "abc"}).status_code == 400
+for amount in ("nan", "inf", "-inf"):
+    assert admin.post(f"/users/{did}/credit", data={"amount": amount}).status_code == 400
 assert admin.post(f"/users/{did}/credit", data={"amount": "-5"}).status_code == 400, "nicht unter 0"
 admin.post(f"/users/{did}/credit", data={"amount": "5"})   # 6,00: nur o1 ist schon angenommen (geplant) und wird bezahlt
 assert paid(o1) == 1 and paid(o4) == 0 and bal() == round(6 - 1.65, 2), "neu: noch nicht abgebucht, erst bei Annahme"
@@ -2312,6 +2374,7 @@ P2 = sql("SELECT id FROM printers WHERE name = 'K2 rechts'")[0][0]
 P1_NAME = sql("SELECT name FROM printers WHERE id = ?", K2P)[0][0]
 assert anna.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408"}).status_code == 403
 assert admin.post("/settings/printers/9999/k2", data={"printer_url": "http://192.168.1.70:4408"}).status_code == 404
+assert admin.post(f"/settings/printers/{2 ** 63}/k2", data={"printer_url": "http://192.168.1.70:4408"}).status_code == 404
 assert admin.post(f"/settings/printers/{P2}/k2", data={"printer_url": "http://192.168.1.60:4408", "printer_key": "zwei"}).status_code == 302
 assert sql("SELECT moonraker_url FROM printers WHERE id = ?", K2P)[0][0] == "http://192.168.1.50:4408", "der erste bleibt, wie er war"
 page = admin.get("/settings?tab=drucker").data.decode()
