@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- Linking an account to OpenID Connect: the protection against requests from other websites could be bypassed. Only installations with OIDC enabled were affected. Please update.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.

@@ -1322,7 +1322,8 @@ def oidc_login():
     session["sso_next"] = safe_next(request.args.get("next", ""))
     if g.user and request.args.get("link"):
         # Marke aus dem Profil: Eine fremde Seite kann so keine Verknüpfung anstoßen
-        if not hmac.compare_digest(request.args["link"].encode(), session.get("link_key", "").encode() or b"-"):
+        key = session.get("link_key")
+        if not key or not hmac.compare_digest(request.args["link"].encode(), key.encode()):
             abort(403)
         session["sso_link"] = g.user["id"]
     elif invite_ := request.args.get("invite", "")[:100]:

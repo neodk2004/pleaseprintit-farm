@@ -1350,6 +1350,7 @@ assert sso(again) == 302 and again.get("/me").status_code == 200, "zweite Anmeld
 who["sub"] = "zwei"
 assert sso(client(), f"?invite={once}") == 403, "Einladung nur einmal"
 assert farmer.get("/sso/login?link=1").status_code == 403, "ohne Marke kein Verknüpfen (fremde Seite)"
+assert farmer.get("/sso/login?link=-").status_code == 403, "auch ohne gespeicherte Marke kein Ersatzwert"
 
 
 def link(c):
