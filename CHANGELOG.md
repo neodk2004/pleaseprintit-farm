@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A started print stays assigned to the printer that received it, even if its assignment changes during upload.
+- A manual G-code untick is preserved when the camera reports a completed print at the same time.
+- Parallel G-code uploads cannot exceed the per-order limit, and rejected files are removed.
+
 ## [1.1.2] – 2026-12-14
 
 Based on PleasePrintit 1.17.2.

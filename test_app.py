@@ -14,6 +14,7 @@ os.environ.update(SECRET_KEY="test", ADMIN_PASSWORD="adminpw", DB_PATH=os.path.j
 import app as A  # noqa: E402
 
 A.app.config["CSRF_OFF"] = True   # die vielen Posts unten schicken keinen Token; der CSRF-Test ganz unten schaltet ihn ein
+race_failures = []
 
 STL = b"\0" * 80 + struct.pack("<I", 1) + struct.pack("<12fH", *[0.0] * 12, 0)
 
@@ -2136,6 +2137,18 @@ def finished():
 with A.db() as con:
     assert A.k2_printers(con), "Drucker ist hinterlegt"
 assert printed() == [None, None]
+# Die Kamera liest den alten Stand, während die Werkstatt den Haken zurücknimmt.
+real_gcodes_of = A.gcodes_of
+def untick_after_read(con, link_id):
+    found = real_gcodes_of(con, link_id)
+    assert admin.post(f"/entry/{k2_id}/gcode/{g2}/printed", data={"done": "0"}).status_code == 302
+    return found
+
+with patch.object(A, "gcodes_of", side_effect=untick_after_read):
+    finished()
+if printed()[1] != "":
+    race_failures.append("VULN-022: Zurücknahme während Kameraabfrage überschrieben")
+sql("UPDATE gcodes SET printed = NULL WHERE id = ?", g2)
 finished()
 assert printed()[0] is None and printed()[1], "nur die fertig gemeldete Datei"
 assert "1 von 2 gedruckt" in admin.get(f"/entry/{k2_id}").data.decode()
@@ -2159,6 +2172,25 @@ assert rows[1][4] == "1=ext", "ersetzte Datei behält ihre Fachzuordnung"
 with patch.object(A, "MAX_GCODES", 2):
     assert admin.post(f"/entry/{k2_id}/gcode", data=gcode_upload("drei.gcode"),
                       content_type="multipart/form-data").status_code == 400
+# Zwei Uploads erreichen die letzte freie Stelle zeitversetzt.
+real_filaments = A.creality.filaments
+inner_status = []
+def upload_during_parse(data):
+    if not inner_status:
+        inner_status.append(None)
+        inner_status[0] = admin.post(f"/entry/{k2_id}/gcode", data=gcode_upload("parallel.gcode"),
+                                     content_type="multipart/form-data").status_code
+    return real_filaments(data)
+
+before = set(os.listdir(A.MODELS))
+with patch.object(A, "MAX_GCODES", 3), patch.object(A.creality, "filaments", side_effect=upload_during_parse):
+    outer = admin.post(f"/entry/{k2_id}/gcode", data=gcode_upload("langsam.gcode"), content_type="multipart/form-data")
+if inner_status != [302] or outer.status_code != 400 or len(gcode_rows()) != 3:
+    race_failures.append("VULN-028: parallele Uploads überschreiten das Limit")
+for extra in gcode_rows()[2:]:
+    assert admin.post(f"/entry/{k2_id}/gcode/{extra[0]}/delete").status_code == 302
+if set(os.listdir(A.MODELS)) != before:
+    race_failures.append("VULN-028: abgelehnter Upload hinterlässt eine Datei")
 assert anna.post(f"/entry/{k2_id}/gcode/{g1}/delete").status_code == 403
 for r in rows:
     assert admin.post(f"/entry/{k2_id}/gcode/{r[0]}/delete").status_code == 302
@@ -2353,6 +2385,18 @@ with patch.object(A.moonraker, "upload", side_effect=read_sent) as uploaded, \
     assert sent.status_code == 302, sent.data[:300]
     assert uploaded.call_args[0][0] == "http://192.168.1.60:4408" and uploaded.call_args[0][1] == "zwei"
     assert began.call_args[0][0] == "192.168.1.60"
+# Während des Uploads wird der Auftrag einem anderen Drucker zugeteilt.
+def reassign_during_upload(_base, _key, _name, _path):
+    assert admin.post(f"/entry/{k2_id}/printer", data={"printer_id": K2P}).status_code == 302
+
+with patch.object(A.moonraker, "upload", side_effect=reassign_during_upload), \
+        patch.object(A.moonraker, "gcode_root", return_value="/gcodes"), patch.object(A.creality, "begin"):
+    assert admin.post(f"/entry/{k2_id}/print", data=gcode_form(**{"slot-1": "ext"}),
+                      content_type="multipart/form-data").status_code == 302
+if sql("SELECT printer_id FROM links WHERE id = ?", k2_id)[0][0] != P2:
+    race_failures.append("VULN-012: gestarteter Drucker und Zuordnung stimmen nicht überein")
+sql("UPDATE links SET printer_id = ? WHERE id = ?", P2, k2_id)
+assert not race_failures, race_failures
 # Livebild nur mit Kamera am zugeteilten Drucker
 with patch.object(A.moonraker, "cached_status", side_effect=by_host(**{"192.168.1.60": printer("printing", job)})), \
         patch.object(A.camera, "fetch", return_value=JPEG):
