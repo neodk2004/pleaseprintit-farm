@@ -321,14 +321,29 @@ def queue_place(con, e):
                            (e["printer_id"], e["id"])).fetchone()[0]
 
 
-def drop_image(name):
-    if not name:
-        return
-    root = os.path.realpath(IMAGES)
+def confined_path(folder, name):
+    if not name or name in (".", "..") or os.path.isabs(name):
+        return None
+    root = os.path.realpath(folder)
     path = os.path.normpath(os.path.join(root, name))
     target = os.path.realpath(path)
-    if target != root and os.path.commonpath((root, target)) == root and os.path.exists(path):
+    if target != root and os.path.commonpath((root, target)) == root:
+        return path
+    return None
+
+
+def drop_confined(folder, name):
+    path = confined_path(folder, name)
+    if path and os.path.exists(path):
         os.remove(path)
+
+
+def drop_image(name):
+    drop_confined(IMAGES, name)
+
+
+def download_name(name, fallback):
+    return " ".join((name or "").split()) or " ".join((fallback or "").split()) or "download"
 
 
 def save_image(con, link_id, data, ext):
@@ -1638,7 +1653,7 @@ def store_model(f):
         return None
     name = tmp.removesuffix(".upload") + "." + k
     os.replace(tmp, name)
-    return {"file": os.path.basename(name), "file_name": re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(f.filename.replace("\\", "/")))[:200],
+    return {"file": os.path.basename(name), "file_name": " ".join(os.path.basename(f.filename.replace("\\", "/")).split())[:200],
             "size": os.path.getsize(name), "volume": volume_cm3(name, k)}
 
 
@@ -1656,7 +1671,7 @@ def store_models(files):
 
 def drop_files(models):
     for m in models:
-        os.remove(os.path.join(MODELS, m["file"]))
+        drop_confined(MODELS, m["file"])
 
 
 def add_thumbnail(con, link_id, m):
@@ -1941,9 +1956,13 @@ def resubmit(link_id):
         settle(con, new_id)
         auto_assign(con, new_id)
         image = None
-        if old["image"]:
-            image = f"{new_id}.{old['image'].rsplit('.', 1)[1]}"
-            os.replace(os.path.join(IMAGES, old["image"]), os.path.join(IMAGES, image))
+        source = confined_path(IMAGES, old["image"])
+        if source and "." in old["image"]:
+            candidate = f"{new_id}.{old['image'].rsplit('.', 1)[1]}"
+            target = confined_path(IMAGES, candidate)
+            if target:
+                os.replace(source, target)
+                image = candidate
         con.execute("UPDATE links SET image = ? WHERE id = ?", (image, new_id))
         con.execute("UPDATE links SET file = NULL, size = 0, image = NULL, successor = ? WHERE id = ?",
                     (new_id, link_id))
@@ -2423,12 +2442,11 @@ def download_gcode(link_id, gcode_id):
     with db() as con:
         gc = gcode_row(con, link_id, gcode_id)
     return send_from_directory(MODELS, gc["file"], mimetype="application/octet-stream",
-                               as_attachment=True, download_name=gc["name"] or gc["file"])
+                               as_attachment=True, download_name=download_name(gc["name"], gc["file"]))
 
 
 def drop_gcode(name):
-    if name and name == os.path.basename(name) and os.path.exists(os.path.join(MODELS, name)):
-        os.remove(os.path.join(MODELS, name))
+    drop_confined(MODELS, name)
 
 
 def send_print(link_id, base, key, name, path, tools, pid, gcode_id=None):
@@ -2693,7 +2711,7 @@ def model_file(link_id):
     if not p:
         abort(404)
     return send_from_directory(MODELS, p["file"], mimetype="application/octet-stream",
-                               as_attachment=download, download_name=p["file_name"])
+                               as_attachment=download, download_name=download_name(p["file_name"], p["file"]))
 
 
 # --- „In Slicer öffnen“: Der Slicer holt die Datei selbst, ohne Anmeldung, über einen signierten Link ---

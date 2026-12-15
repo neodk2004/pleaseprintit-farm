@@ -3,11 +3,14 @@
 ## [Unreleased]
 
 ### Fixed
+- Model filenames keep spaces and non-ASCII characters in names and titles.
+- Downloads handle line breaks in names restored from backups.
 - ntfy access tokens with line breaks no longer interrupt notifications.
 - G-code names with line breaks no longer interrupt downloads.
 - Model names with line breaks no longer interrupt downloads.
 
 ### Security
+- Stored model and image references cannot delete or move files outside their directories.
 - Stored image references cannot delete files outside the image directory.
 - Stored G-code references cannot delete files outside the model directory.
 
