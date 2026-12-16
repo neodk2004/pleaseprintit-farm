@@ -258,7 +258,7 @@ admin.post(f"/users/{anna_uid}/toggle")
 assert anna.get("/new").status_code == 302   # gesperrt → zurück zum Login
 assert login(client(), "anna", "annapasswort").status_code == 401
 
-# Bremse gegen Passwort-Raten (gilt pro IP, auch für das richtige Passwort danach)
+# Bremse gegen Passwort-Raten
 A.FAILS.clear()
 c = client()
 for _ in range(A.MAX_FAILS):
@@ -266,7 +266,41 @@ for _ in range(A.MAX_FAILS):
 assert login(c, "admin", "adminpw").status_code == 429
 other = A.app.test_client()
 assert other.post("/login", data={"name": "admin", "password": "adminpw"},
-                  environ_base={"REMOTE_ADDR": "203.0.113.9"}).status_code == 302, "andere IP gesperrt"
+                  environ_base={"REMOTE_ADDR": "203.0.113.9"}).status_code == 302, "Andere IP trotz Fehlversuchen gesperrt"
+A.FAILS.clear()
+
+
+def test_confirm_rotating_addresses():
+    c = client()
+    with c.session_transaction() as s:
+        s["admin"] = True
+    for route in ("/settings/backup/download", "/settings/backup/restore"):
+        A.FAILS.clear()
+        for i in range(A.MAX_FAILS):
+            assert c.post(route, data={"password": "falsch"},
+                          headers={"X-Forwarded-For": f"198.51.100.{i}"}).status_code == 403
+        assert c.post(route, data={"password": "falsch"},
+                      headers={"X-Forwarded-For": "198.51.100.100"}).status_code == 429
+    A.FAILS.clear()
+    for i in range(A.MAX_FAILS):
+        route = ("/settings/backup/download", "/settings/backup/restore")[i % 2]
+        assert c.post(route, data={"password": "falsch"},
+                      headers={"X-Forwarded-For": f"198.51.100.{i}"}).status_code == 403
+    assert c.post("/settings/backup/download", data={"password": "adminpw"},
+                  headers={"X-Forwarded-For": "198.51.100.100"}).status_code == 429
+
+
+def test_forgot_does_not_block_login():
+    A.FAILS.clear()
+    c = client()
+    for _ in range(A.MAX_FAILS):
+        assert c.post("/forgot", data={"who": "niemand"}).status_code == 200
+    assert c.post("/forgot", data={"who": "niemand"}).status_code == 429
+    assert c.post("/login", data={"name": "admin", "password": "adminpw"}).status_code == 302
+
+
+for test_throttle in (test_confirm_rotating_addresses, test_forgot_does_not_block_login):
+    test_throttle()
 A.FAILS.clear()
 
 # Schutz-Header; Importmap trägt die passende Nonce
@@ -1501,6 +1535,13 @@ assert sso(neu, f"?invite={once}") == 302
 assert neu.get("/me").status_code == 200 and sql("SELECT name FROM users WHERE oidc = 'https://auth.example/|abc'")[0][0] == "NeuEr"
 again = client()
 assert sso(again) == 302 and again.get("/me").status_code == 200, "zweite Anmeldung ohne Einladung"
+A.FAILS.clear()
+for _ in range(A.MAX_FAILS):
+    assert client().get("/invite/zzzzz").status_code == 404
+assert sso(client()) == 302, "Einladungsbremse sperrt bestehende SSO-Konten nicht"
+who["sub"] = "rate-limit"
+assert sso(client()) == 429, "Einladungsbremse gilt auch für neue SSO-Konten"
+A.FAILS.clear()
 who["sub"] = "zwei"
 assert sso(client(), f"?invite={once}") == 403, "Einladung nur einmal"
 assert farmer.get("/sso/login?link=1").status_code == 403, "ohne Marke kein Verknüpfen (fremde Seite)"

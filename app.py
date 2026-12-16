@@ -1235,13 +1235,15 @@ FAILS = {}
 MAX_FAILS, FAIL_WINDOW = 10, 15 * 60
 
 
-def too_many_fails(ip):
+def too_many_fails(ip, purpose):
+    ip = (ip, purpose)
     now = time.monotonic()
     FAILS[ip] = [t for t in FAILS.get(ip, []) if now - t < FAIL_WINDOW]
     return len(FAILS[ip]) >= MAX_FAILS
 
 
-def fail(ip):
+def fail(ip, purpose):
+    ip = (ip, purpose)
     FAILS.setdefault(ip, []).append(time.monotonic())
 
 
@@ -1270,7 +1272,7 @@ def safe_next(nxt=None):
 @app.post("/login")
 def login():
     ip = request.remote_addr
-    if too_many_fails(ip):
+    if too_many_fails(ip, "login"):
         return slowed()
     name = request.form.get("name", "").strip()
     pw = request.form.get("password", "")
@@ -1285,7 +1287,7 @@ def login():
         if u and check_password_hash(u["pw"], pw):
             sign_in(u["id"])
             return redirect(safe_next())
-    fail(ip)
+    fail(ip, "login")
     return render_template("login.html", error=_("Name oder Passwort falsch.")), 401
 
 
@@ -1372,8 +1374,6 @@ def oidc_callback():
     if not OIDC_ISSUER:
         abort(404)
     ip = request.remote_addr
-    if too_many_fails(ip):
-        return slowed()
     try:   # prüft state, nonce, Signatur, Aussteller und Ablauf
         info = oauth.sso.authorize_access_token()["userinfo"]
         ident = f"{info['iss']}|{info['sub']}"
@@ -1407,12 +1407,14 @@ def oidc_callback():
                 return sso_error(_("Dieses Konto ist gesperrt."))
             uid = u["id"]
         else:
+            if not OIDC_AUTO_CREATE_USERS and too_many_fails(ip, "invite"):
+                return slowed()
             token = (invite_ or "").strip()
             token = token.lower() if len(token) == INVITE_LEN else token
             inv = token and con.execute("SELECT 1 FROM invites WHERE token = ? AND used_by IS NULL "
                                         "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
             if not inv and not OIDC_AUTO_CREATE_USERS:
-                fail(ip)
+                fail(ip, "invite")
                 if not LOCAL_LOGIN:
                     return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung.", name=OIDC_NAME))
                 return sso_error(_("Zu diesem {name}-Konto gibt es hier noch kein Konto. Du brauchst eine Einladung, oder du meldest dich mit Passwort an und verknüpfst es im Profil.", name=OIDC_NAME))
@@ -1466,14 +1468,14 @@ def logout():
 @app.route("/invite/<token>", methods=["GET", "POST"])
 def invite(token):
     ip = request.remote_addr
-    if too_many_fails(ip):
+    if too_many_fails(ip, "invite"):
         return slowed()
     token = token.strip().lower() if len(token) == INVITE_LEN else token   # kurze Codes: Groß/Klein egal
     with db() as con:
         inv = con.execute("SELECT * FROM invites WHERE token = ? AND used_by IS NULL "
                           "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
         if not inv:
-            fail(ip)
+            fail(ip, "invite")
             return render_template("login.html", error=_("Diese Einladung ist ungültig oder abgelaufen.")), 404
         if request.method == "GET":
             return render_template("invite.html")
@@ -3086,10 +3088,10 @@ def forgot():
     if request.method == "GET":
         return render_template("forgot.html", mail_on=mail.configured())
     ip = request.remote_addr
-    if too_many_fails(ip):
+    if too_many_fails(ip, "forgot"):
         return render_template("forgot.html", mail_on=mail.configured(),
                                error=_("Zu viele Versuche. Bitte 15 Minuten warten.")), 429
-    fail(ip)   # jede Anfrage zählt: bremst Massen-Mails und Ausspähen
+    fail(ip, "forgot")   # jede Anfrage zählt: bremst Massen-Mails und Ausspähen
     who = request.form.get("who", "").strip()[:200]
     with db() as con:
         u = con.execute("SELECT * FROM users WHERE active = 1 AND email IS NOT NULL AND "
@@ -3109,7 +3111,7 @@ def forgot():
 @app.route("/reset/<token>", methods=["GET", "POST"])
 def reset(token):
     ip = request.remote_addr
-    if too_many_fails(ip):
+    if too_many_fails(ip, "reset"):
         return slowed()
     token = token.strip().lower()
     with db() as con:
@@ -3117,7 +3119,7 @@ def reset(token):
                         "WHERE r.token = ? AND r.used = 0 AND u.active = 1 "
                         "AND (julianday('now') - julianday(r.created)) * 24 < ?", (token, RESET_HOURS)).fetchone()
         if not r:
-            fail(ip)
+            fail(ip, "reset")
             return render_template("login.html", error=_("Dieser Link ist ungültig oder abgelaufen.")), 404
         if request.method == "GET":
             return render_template("reset.html", name=r["name"])
@@ -3206,11 +3208,10 @@ RESTORE_NAME = re.compile(r"^(images|models)/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
 
 def confirm_admin_password():
     """Die Sicherung enthält alle Konten: Eine offene Sitzung allein genügt nicht."""
-    ip = request.remote_addr
-    if too_many_fails(ip):
+    if too_many_fails(None, "confirm"):   # nur mit Admin-Sitzung erreichbar: ein gemeinsamer Zähler genügt
         abort(429)
     if not hmac.compare_digest(request.form.get("password", "").encode(), ADMIN_PASSWORD.encode()):
-        fail(ip)
+        fail(None, "confirm")
         abort(403, _("Das Passwort stimmt nicht."))
 
 

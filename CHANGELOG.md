@@ -7,6 +7,8 @@
 
 ### Fixed
 - Accept non-ASCII administrator passwords and reject invalid non-ASCII CSRF tokens without a server error.
+- Limit backup password attempts across addresses for admin sessions.
+- Keep login, invitation, password reset and backup password limits separate by purpose.
 
 ## [1.1.4] – 2026-12-15
 
