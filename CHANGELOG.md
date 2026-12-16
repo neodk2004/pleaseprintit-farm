@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [1.1.5] – 2026-12-16
+
+Reported and fixed by bucketphobia, thank you!
+
 ### Fixed
 - Accept non-ASCII administrator passwords and reject invalid non-ASCII CSRF tokens without a server error.
 - Limit backup password attempts across addresses for admin sessions.
