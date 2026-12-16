@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Accept non-ASCII administrator passwords and reject invalid non-ASCII CSRF tokens without a server error.
+- Limit backup password attempts across addresses for admin sessions.
+- Keep login, invitation, password reset and backup password limits separate by purpose.
+- Downloads handle line breaks in names restored from backups.
+- ntfy access tokens with line breaks no longer interrupt notifications.
+- G-code names with line breaks no longer interrupt downloads.
+- Model names with line breaks no longer interrupt downloads.
+
+### Security
+- Protect sign-in forms and newly authenticated sessions against cross-site request forgery.
+- Stored model and image references cannot delete or move files outside their directories.
+- Stored G-code references cannot delete files outside the model directory.
+- New invite and password reset codes use eight characters. Open five-character codes stay valid.
+- A new password reset link invalidates earlier links for the same account.
+- A password reset signs out other sessions for the same account.
+- SSO sessions with group mapping require a new sign-in after 24 hours to refresh group permissions.
+- Password reset mails are only sent when `PUBLIC_URL` is set, so a forged `Host` header can no longer choose where the link points. **Installations without `PUBLIC_URL` no longer send these mails**; the workshop can still create a password link under Users.
+
 ## [1.1.4] – 2026-12-15
 
 Contributed by bucketphobia, thank you!
