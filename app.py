@@ -80,7 +80,7 @@ PRINTED = ("gedruckt", "unterwegs", "zugestellt")   # fertig gedruckt, ob abgeho
 MAX_OPEN = 50                      # Standard: offene Aufträge (neu/geplant) pro Freund, einstellbar in Einstellungen → Werkstatt
 MAX_STORAGE = 500 * 1024 * 1024    # Speicher für 3D-Dateien pro Freund
 INVITE_DAYS = 7
-INVITE_LEN = 5
+INVITE_LEN = 8
 INVITE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # ohne Verwechsler 0/o, 1/l/i
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,30}$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -134,6 +134,8 @@ def db():
         con.execute("ALTER TABLE users ADD COLUMN lang TEXT")    # de/en/fr: Oberfläche und Status-Mails
     if "mute" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN mute INTEGER NOT NULL DEFAULT 0")   # 1 = Mails pausiert
+    if "session_version" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
     if "oidc" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
         con.execute("ALTER TABLE users ADD COLUMN oidc TEXT")   # Farm: „Aussteller|sub“ des verknüpften SSO-Kontos
         con.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_oidc ON users (oidc)")
@@ -1103,10 +1105,15 @@ def load_user():
     oidc = session.get("oidc")
     if not LOCAL_LOGIN and not oidc and (session.get("uid") or session.get("admin")):
         session.clear()
+    if (oidc and OIDC_GROUP_MAPPING is not None and request.endpoint not in {"oidc_login", "oidc_callback", "static"}
+            and time.time() - session.get("oidc_auth_time", 0) >= OIDC_AUTH_MAX_AGE):
+        session.clear()
+        oidc = None
     if uid := session.get("uid"):
         with db() as con:
             g.user = con.execute("SELECT * FROM users WHERE id = ? AND active = 1", (uid,)).fetchone()
-            if session.get("epoch", "") != text_setting(con, "session_epoch"):
+            if (session.get("epoch", "") != text_setting(con, "session_epoch")
+                    or (g.user and session.get("user_version", 0) != g.user["session_version"])):
                 g.user = None   # Stand wurde zurückgespielt: dieselbe ID kann jetzt jemand anderem gehören
         if not g.user or (oidc and (not OIDC_ISSUER or g.user["oidc"] != oidc)):
             session.clear()
@@ -1284,6 +1291,8 @@ def sign_in(uid):
     session["uid"] = uid
     with db() as con:
         session["epoch"] = text_setting(con, "session_epoch")
+        if uid:
+            session["user_version"] = con.execute("SELECT session_version FROM users WHERE id = ?", (uid,)).fetchone()[0]
 
 
 def safe_next(nxt=None):
@@ -1348,6 +1357,7 @@ def oidc_group_mapping():
     return mapping
 
 
+OIDC_AUTH_MAX_AGE = 24 * 3600   # danach neue Anmeldung, damit Gruppenrechte nachziehen
 OIDC_ISSUER = os.environ.get("OIDC_ISSUER", "").strip()
 OIDC_NAME = os.environ.get("OIDC_NAME", "").strip() or "SSO"
 LOCAL_LOGIN = env_flag("LOCAL_LOGIN", True)
@@ -1436,7 +1446,7 @@ def oidc_callback():
             if not OIDC_AUTO_CREATE_USERS and too_many_fails(ip, "invite"):
                 return slowed()
             token = (invite_ or "").strip()
-            token = token.lower() if len(token) == INVITE_LEN else token
+            token = token.lower() if len(token) in (5, INVITE_LEN) else token
             inv = token and con.execute("SELECT 1 FROM invites WHERE token = ? AND used_by IS NULL "
                                         "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
             if not inv and not OIDC_AUTO_CREATE_USERS:
@@ -1449,6 +1459,7 @@ def oidc_callback():
                 con.execute("UPDATE invites SET used_by = ? WHERE token = ?", (uid, token))
     sign_in(uid)
     session["oidc"] = ident
+    session["oidc_auth_time"] = int(time.time())
     if role == "admin":
         session["admin"] = True
     return redirect(nxt)
@@ -1496,7 +1507,7 @@ def invite(token):
     ip = request.remote_addr
     if too_many_fails(ip, "invite"):
         return slowed()
-    token = token.strip().lower() if len(token) == INVITE_LEN else token   # kurze Codes: Groß/Klein egal
+    token = token.strip().lower() if len(token.strip()) in (5, INVITE_LEN) else token   # kurze Codes: Groß/Klein egal
     with db() as con:
         inv = con.execute("SELECT * FROM invites WHERE token = ? AND used_by IS NULL "
                           "AND julianday('now') - julianday(created) < ?", (token, INVITE_DAYS)).fetchone()
@@ -3084,7 +3095,7 @@ def create_invite():
 
 
 def short_token(con, table):
-    """5 Zeichen: kurz zum Abtippen; Schutz gegen Raten über die Bremse (FAILS) beim Einlösen."""
+    """Acht Zeichen: kurz zum Abtippen; Schutz gegen Raten über die Bremse (FAILS) beim Einlösen."""
     while True:
         token = "".join(secrets.choice(INVITE_ALPHABET) for _i in range(INVITE_LEN))
         if not con.execute(f"SELECT 1 FROM {table} WHERE token = ?", (token,)).fetchone():
@@ -3097,6 +3108,7 @@ RESET_HOURS = 24
 
 
 def new_reset(con, uid):
+    con.execute("UPDATE resets SET used = 1 WHERE user_id = ? AND used = 0", (uid,))
     token = short_token(con, "resets")
     con.execute("INSERT INTO resets (token, user_id) VALUES (?, ?)", (token, uid))
     return token
@@ -3154,7 +3166,7 @@ def reset(token):
         pw = request.form.get("password", "")
         if len(pw) < 8:
             return render_template("reset.html", name=r["name"], error=_("Passwort: mindestens 8 Zeichen.")), 400
-        con.execute("UPDATE users SET pw = ?, oidc = NULL WHERE id = ?", (generate_password_hash(pw), r["user_id"]))   # auch SSO-Verknüpfung lösen
+        con.execute("UPDATE users SET pw = ?, oidc = NULL, session_version = session_version + 1 WHERE id = ?", (generate_password_hash(pw), r["user_id"]))   # auch SSO-Verknüpfung lösen
         con.execute("UPDATE resets SET used = 1 WHERE user_id = ?", (r["user_id"],))   # alle offenen Links ungültig
     sign_in(r["user_id"])
     return redirect(url_for("index"))

@@ -49,6 +49,8 @@ docker compose up -d
 
 Open `http://<your-host>:8080` and sign in as **admin**. Add your printers under **Settings → Printer**, tick the loaded colours and choose how requests are assigned.
 
+Behind a reverse proxy, keep the app port reachable only through the proxy (for example `"127.0.0.1:8080:8000"` in `compose.yaml` if the proxy runs on the same host) and set `PUBLIC_URL` to the public HTTPS address.
+
 ## Sign-in with OpenID Connect (optional)
 
 1. At your provider, create a **confidential** OAuth2/OpenID client with the scopes `openid` and `profile`.
