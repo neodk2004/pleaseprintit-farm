@@ -147,7 +147,7 @@ def sicherheit_020():
 
 
 for _test in (sicherheit_010, sicherheit_018, sicherheit_019, sicherheit_020):
-    with tempfile.TemporaryDirectory() as _dir, patch.object(A, "DB", os.path.join(_dir, "test.db")):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as _dir, patch.object(A, "DB", os.path.join(_dir, "test.db")):
         A.FAILS.clear()
         _test()
 A.FAILS.clear()
@@ -906,11 +906,19 @@ uid = con.execute("SELECT id FROM users WHERE name = 'ben'").fetchone()[0]
 con.execute("UPDATE users SET email = 'ben@example.org' WHERE id = ?", (uid,)); con.commit()
 os.environ["SMTP_HOST"] = "smtp.example.org"
 sent.clear()
+# ohne PUBLIC_URL keine Reset-Mail: sonst bestimmt der Host-Header, wohin der Link zeigt
+with patch.object(A, "PUBLIC_URL", ""):
+    assert client().post("/forgot", data={"who": "ben"}, headers={"Host": "boese.example"}).status_code == 200
+assert not sent and not con.execute("SELECT 1 FROM resets").fetchone()
+public_url = patch.object(A, "PUBLIC_URL", "https://druck.example.org")
+public_url.start()
 same = {client().post("/forgot", data={"who": w}).data.decode().count("ok-msg") for w in ("ben", "niemand", "anna")}
 assert same == {1}, "gleiche Antwort, egal ob es das Konto gibt"
 assert len(sent) == 1 and sent[0]["To"] == "ben@example.org", "nur Ben (aktiv + Adresse) bekommt Mail"
 link = sent[0].get_body(("plain",)).get_content().split("/reset/")[1].split()[0]
 assert len(link) == A.INVITE_LEN
+assert "https://druck.example.org/reset/" in sent[0].get_body(("plain",)).get_content()
+public_url.stop()
 r = client().get(f"/reset/{link}"); assert r.status_code == 200 and "ben" in r.data.decode()
 assert client().post(f"/reset/{link}", data={"password": "kurz"}).status_code == 400
 fresh = client()

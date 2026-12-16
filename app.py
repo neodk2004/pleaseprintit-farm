@@ -3123,20 +3123,25 @@ def create_reset(uid):
     return redirect(url_for("users"))
 
 
+def reset_mail_on():
+    """Ohne PUBLIC_URL käme die Adresse im Link aus dem Host-Header der Anfrage, den der Absender frei wählt."""
+    return mail.configured() and bool(PUBLIC_URL)
+
+
 @app.route("/forgot", methods=["GET", "POST"])
 def forgot():
     if request.method == "GET":
-        return render_template("forgot.html", mail_on=mail.configured())
+        return render_template("forgot.html", mail_on=reset_mail_on())
     ip = request.remote_addr
     if too_many_fails(ip, "forgot"):
-        return render_template("forgot.html", mail_on=mail.configured(),
+        return render_template("forgot.html", mail_on=reset_mail_on(),
                                error=_("Zu viele Versuche. Bitte 15 Minuten warten.")), 429
     fail(ip, "forgot")   # jede Anfrage zählt: bremst Massen-Mails und Ausspähen
     who = request.form.get("who", "").strip()[:200]
     with db() as con:
         u = con.execute("SELECT * FROM users WHERE active = 1 AND email IS NOT NULL AND "
                         "(name = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)", (who, who)).fetchone()
-        if u and who and mail.configured():
+        if u and who and reset_mail_on():
             url = public("reset", token=new_reset(con, u["id"]))
             ctx = {"name": u["name"], "url": url, "hours": RESET_HOURS}
             with in_lang(u["lang"]):   # Mail in der Sprache des Empfängers
@@ -3145,7 +3150,7 @@ def forgot():
                                  lambda cid: render_template("mail_reset.html", cid=cid, **ctx))
             mail.send(msg)
     # Immer dieselbe Antwort: verrät nicht, ob es Name oder Adresse gibt
-    return render_template("forgot.html", mail_on=mail.configured(), sent=True)
+    return render_template("forgot.html", mail_on=reset_mail_on(), sent=True)
 
 
 @app.route("/reset/<token>", methods=["GET", "POST"])

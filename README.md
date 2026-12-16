@@ -49,7 +49,7 @@ docker compose up -d
 
 Open `http://<your-host>:8080` and sign in as **admin**. Add your printers under **Settings → Printer**, tick the loaded colours and choose how requests are assigned.
 
-Behind a reverse proxy, keep the app port reachable only through the proxy (for example `"127.0.0.1:8080:8000"` in `compose.yaml` if the proxy runs on the same host) and set `PUBLIC_URL` to the public HTTPS address.
+Behind a reverse proxy, keep the app port reachable only through the proxy (for example `"127.0.0.1:8080:8000"` in `compose.yaml` if the proxy runs on the same host) and set `PUBLIC_URL` to the public HTTPS address. Without `PUBLIC_URL`, "Forgot password?" sends no mail.
 
 ## Sign-in with OpenID Connect (optional)
 
