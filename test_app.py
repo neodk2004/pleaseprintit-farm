@@ -2883,3 +2883,179 @@ admin.post("/settings/help", data={"hello_text": "Mehr: https://example.org/x.",
 assert 'href="https://example.org/x"' in client().get("/").data.decode()
 assert 'href="https://example.org/k"' in guest.get("/hilfe?tab=regeln").data.decode()
 print("Hilfe ok")
+
+
+def audit_order(user_id=None):
+    with A.db() as con:
+        return con.execute("INSERT INTO links (title, url, status, created, user_id) VALUES (?, ?, ?, ?, ?)",
+                           ("Audit", "https://example.invalid", "neu", "2026-01-01", user_id)).lastrowid
+
+
+def audit_upload(link_id, field, filename, data):
+    boundary = "AuditBoundary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
+            f"filename*=UTF-8''{filename}\r\nContent-Type: application/octet-stream\r\n\r\n").encode()
+    body += data + f"\r\n--{boundary}--\r\n".encode()
+    return admin.post(f"/entry/{link_id}/{field}", data=body,
+                      content_type=f"multipart/form-data; boundary={boundary}")
+
+
+def test_audit_image_paths():
+    outside = os.path.join(tmp, "audit-outside.png")
+    with open(outside, "wb") as f:
+        f.write(b"sicher")
+    with A.db() as con:
+        pid = con.execute("INSERT INTO printers (name, image) VALUES (?, ?)", ("Audit", "../audit-outside.png")).lastrowid
+    assert admin.post(f"/settings/printers/{pid}", data={"name": "Audit", "active": "1", "clear_image": "1"}).status_code == 302
+    assert os.path.exists(outside)
+    with A.db() as con:
+        con.execute("UPDATE printers SET image = ? WHERE id = ?", (outside, pid))
+    assert admin.post(f"/settings/printers/{pid}/delete").status_code == 302
+    assert os.path.exists(outside)
+    with A.db() as con:
+        uid = con.execute("INSERT INTO users (name, pw) VALUES (?, ?)",
+                          ("audit-freund", A.generate_password_hash("auditpass"))).lastrowid
+    friend = client()
+    assert login(friend, "audit-freund", "auditpass").status_code == 302
+    oid = audit_order(uid)
+    with A.db() as con:
+        con.execute("UPDATE links SET image = ?, photo = ?, video = ? WHERE id = ?",
+                    ("../audit-outside.png", outside, "../audit-outside.png", oid))
+    assert friend.post(f"/entry/{oid}/cancel").status_code == 302
+    assert os.path.exists(outside)
+
+
+def test_audit_ntfy_token():
+    assert A.ntfy.auth_header("tk_a\r\nb") == "Bearer tk_ab"
+    assert A.ntfy.auth_header("\r\n") is None
+    assert A.ntfy.auth_header("user:pa\nss") == "Basic " + base64.b64encode(b"user:pass").decode()
+
+
+def test_audit_gcode_paths():
+    oid = audit_order()
+    outside = os.path.join(tmp, "audit-outside.gcode")
+    with open(outside, "wb") as f:
+        f.write(b"G28\n")
+    for name in (outside, "../audit-outside.gcode"):
+        with A.db() as con:
+            gid = con.execute("INSERT INTO gcodes (link_id, file, name, tools) VALUES (?, ?, ?, ?)",
+                              (oid, name, "audit.gcode", "[]")).lastrowid
+        assert admin.post(f"/entry/{oid}/gcode/{gid}/delete").status_code == 302
+        assert os.path.exists(outside)
+    inside = os.path.join(A.MODELS, "audit-normal.gcode")
+    with open(inside, "wb") as f:
+        f.write(b"G28\n")
+    with A.db() as con:
+        gid = con.execute("INSERT INTO gcodes (link_id, file, name, tools) VALUES (?, ?, ?, ?)",
+                          (oid, "audit-normal.gcode", "audit.gcode", "[]")).lastrowid
+    assert admin.post(f"/entry/{oid}/gcode/{gid}/delete").status_code == 302
+    assert not os.path.exists(inside)
+
+
+def test_audit_gcode_name():
+    oid = audit_order()
+    assert audit_upload(oid, "gcode", "a%0Ab.gcode", b"G28\n").status_code == 302
+    with A.db() as con:
+        row = con.execute("SELECT id, name FROM gcodes WHERE link_id = ?", (oid,)).fetchone()
+    assert row["name"] == "a b.gcode"
+    assert admin.get(f"/entry/{oid}/gcode/{row['id']}").status_code == 200
+
+
+def test_audit_model_name():
+    oid = audit_order()
+    assert audit_upload(oid, "model", "a%0Ab.stl", STL).status_code == 302
+    with A.db() as con:
+        row = con.execute("SELECT id, file_name FROM parts WHERE link_id = ?", (oid,)).fetchone()
+    assert row["file_name"] == "a b.stl"
+    assert admin.get(f"/models/{oid}/file?download=1&part={row['id']}").status_code == 200
+
+
+test_audit_image_paths()
+test_audit_ntfy_token()
+test_audit_gcode_paths()
+test_audit_gcode_name()
+test_audit_model_name()
+
+
+def test_review_model_name():
+    with A.db() as con:
+        fid = con.execute("INSERT INTO filaments (name) VALUES (?)", ("Dateinamen-Filament",)).lastrowid
+    boundary = "ReviewBoundary"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"; "
+            "filename*=UTF-8''Schl%C3%BCsselanh%C3%A4nger%0A%20v2.stl\r\n"
+            "Content-Type: application/octet-stream\r\n\r\n").encode()
+    body += STL + (f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"choice\"\r\n\r\n"
+                   f"r:{fid}\r\n--{boundary}--\r\n").encode()
+    r = admin.post("/orders", data=body, content_type=f"multipart/form-data; boundary={boundary}")
+    assert r.status_code == 302
+    oid = int(r.headers["Location"].rsplit("/", 1)[1])
+    with A.db() as con:
+        row = con.execute("SELECT title, file_name FROM links WHERE id = ?", (oid,)).fetchone()
+    assert row["file_name"] == "Schlüsselanhänger v2.stl"
+    assert row["title"] == "Schlüsselanhänger v2"
+    response = admin.get(f"/models/{oid}/file?download=1")
+    assert response.status_code == 200 and "filename*=UTF-8''" in response.headers["Content-Disposition"]
+
+
+def test_review_old_model_name():
+    oid = audit_order()
+    assert audit_upload(oid, "model", "alt.stl", STL).status_code == 302
+    with A.db() as con:
+        con.execute("UPDATE parts SET file_name = ? WHERE link_id = ?", ("alt\nmodell.stl", oid))
+    r = admin.get(f"/models/{oid}/file?download=1")
+    assert r.status_code == 200 and "alt modell.stl" in r.headers["Content-Disposition"]
+
+
+def test_review_old_gcode_name():
+    oid = audit_order()
+    assert audit_upload(oid, "gcode", "alt.gcode", b"G28\n").status_code == 302
+    with A.db() as con:
+        con.execute("UPDATE gcodes SET name = ? WHERE link_id = ?", ("alt\nmodell.gcode", oid))
+        gid = con.execute("SELECT id FROM gcodes WHERE link_id = ?", (oid,)).fetchone()[0]
+    r = admin.get(f"/entry/{oid}/gcode/{gid}")
+    assert r.status_code == 200 and "alt modell.gcode" in r.headers["Content-Disposition"]
+
+
+def test_review_part_path():
+    oid = audit_order()
+    outside = os.path.join(tmp, "review-outside.stl")
+    with open(outside, "wb") as f:
+        f.write(STL)
+    with A.db() as con:
+        part = con.execute("INSERT INTO parts (link_id, file, file_name) VALUES (?, ?, ?)",
+                           (oid, outside, "teil.stl")).lastrowid
+    assert admin.post(f"/entry/{oid}/parts/{part}/delete").status_code == 302
+    assert os.path.exists(outside)
+
+
+def test_review_gcode_dot_paths():
+    oid = audit_order()
+    for name in (".", ".."):
+        with A.db() as con:
+            gid = con.execute("INSERT INTO gcodes (link_id, file, name, tools) VALUES (?, ?, ?, ?)",
+                              (oid, name, "alt.gcode", "[]")).lastrowid
+        assert admin.post(f"/entry/{oid}/gcode/{gid}/delete").status_code == 302
+
+
+def test_review_resubmit_path():
+    oid = audit_order()
+    outside = os.path.join(tmp, "review-outside.png")
+    with open(outside, "wb") as f:
+        f.write(b"sicher")
+    with A.db() as con:
+        con.execute("UPDATE links SET status = ?, reason = ?, image = ? WHERE id = ?",
+                    ("abgelehnt", A.NO_FILAMENT, "../review-outside.png", oid))
+        fid = con.execute("INSERT INTO filaments (name) VALUES (?)", ("Audit-Filament",)).lastrowid
+    r = admin.post(f"/entry/{oid}/resubmit", data={"choice": f"r:{fid}"})
+    assert r.status_code == 302 and os.path.exists(outside)
+    new_id = int(r.headers["Location"].rsplit("/", 1)[1])
+    with A.db() as con:
+        assert con.execute("SELECT image FROM links WHERE id = ?", (new_id,)).fetchone()[0] is None
+
+
+test_review_model_name()
+test_review_old_model_name()
+test_review_old_gcode_name()
+test_review_part_path()
+test_review_gcode_dot_paths()
+test_review_resubmit_path()

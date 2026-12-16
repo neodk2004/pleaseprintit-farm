@@ -323,6 +323,32 @@ def queue_place(con, e):
                            (e["printer_id"], e["id"])).fetchone()[0]
 
 
+def confined_path(folder, name):
+    if not name or name in (".", "..") or "\0" in name or os.path.isabs(name):
+        return None
+    root = os.path.realpath(folder)
+    path = os.path.normpath(os.path.join(root, name))
+    target = os.path.realpath(path)
+    # Pfad selbst und sein Ziel müssen im Ordner liegen (auch kein Link außerhalb, der hinein zeigt)
+    if target != root and os.path.commonpath((root, target)) == root and os.path.commonpath((root, path)) == root:
+        return path
+    return None
+
+
+def drop_confined(folder, name):
+    path = confined_path(folder, name)
+    if path and os.path.exists(path):
+        os.remove(path)
+
+
+def drop_image(name):
+    drop_confined(IMAGES, name)
+
+
+def download_name(name, fallback):
+    return " ".join((name or "").split()) or " ".join((fallback or "").split()) or "download"
+
+
 def save_image(con, link_id, data, ext):
     data, ext = shrink(data) or (data, ext)   # klein als WebP; nicht lesbar → Original behalten
     old = get_entry(con, link_id)["image"]
@@ -330,7 +356,7 @@ def save_image(con, link_id, data, ext):
     with open(os.path.join(IMAGES, name), "wb") as f:
         f.write(data)
     if old and old != name:
-        os.remove(os.path.join(IMAGES, old))
+        drop_image(old)
     con.execute("UPDATE links SET image = ? WHERE id = ?", (name, link_id))
 
 
@@ -1666,7 +1692,7 @@ def store_model(f):
         return None
     name = tmp.removesuffix(".upload") + "." + k
     os.replace(tmp, name)
-    return {"file": os.path.basename(name), "file_name": os.path.basename(f.filename.replace("\\", "/"))[:200],
+    return {"file": os.path.basename(name), "file_name": " ".join(os.path.basename(f.filename.replace("\\", "/")).split())[:200],
             "size": os.path.getsize(name), "volume": volume_cm3(name, k)}
 
 
@@ -1684,7 +1710,7 @@ def store_models(files):
 
 def drop_files(models):
     for m in models:
-        os.remove(os.path.join(MODELS, m["file"]))
+        drop_confined(MODELS, m["file"])
 
 
 def add_thumbnail(con, link_id, m):
@@ -1949,8 +1975,7 @@ def cancel_order(link_id):
         for gc in con.execute("SELECT file FROM gcodes WHERE link_id = ?", (link_id,)).fetchall():
             drop_gcode(gc["file"])
         for img in (e["image"], e["photo"], e["video"]):
-            if img and os.path.exists(os.path.join(IMAGES, img)):
-                os.remove(os.path.join(IMAGES, img))
+            drop_image(img)
         for table in ("parts", "gcodes", "comments", "status_log"):
             con.execute(f"DELETE FROM {table} WHERE link_id = ?", (link_id,))
         con.execute("DELETE FROM links WHERE id = ?", (link_id,))
@@ -1978,9 +2003,13 @@ def resubmit(link_id):
         settle(con, new_id)
         auto_assign(con, new_id)
         image = None
-        if old["image"]:
-            image = f"{new_id}.{old['image'].rsplit('.', 1)[1]}"
-            os.replace(os.path.join(IMAGES, old["image"]), os.path.join(IMAGES, image))
+        source = confined_path(IMAGES, old["image"])
+        if source and "." in old["image"]:
+            candidate = f"{new_id}.{old['image'].rsplit('.', 1)[1]}"
+            target = confined_path(IMAGES, candidate)
+            if target:
+                os.replace(source, target)
+                image = candidate
         con.execute("UPDATE links SET image = ? WHERE id = ?", (image, new_id))
         con.execute("UPDATE links SET file = NULL, size = 0, image = NULL, successor = ? WHERE id = ?",
                     (new_id, link_id))
@@ -2045,7 +2074,7 @@ def save_photo(link_id):
             out.write(data)
         con.execute("UPDATE links SET photo = ? WHERE id = ?", (name, link_id))
         if old:
-            os.remove(os.path.join(IMAGES, old))
+            drop_image(old)
     return redirect(url_for("entry", link_id=link_id))
 
 
@@ -2393,7 +2422,7 @@ def save_gcode(link_id):
         abort(400, _("Nur .gcode-Dateien bis 100 MB."))
     with db() as con:
         get_entry(con, link_id)
-    names = [f.filename.replace("\\", "/").rsplit("/", 1)[-1][:200] for f in files]
+    names = [" ".join(f.filename.replace("\\", "/").rsplit("/", 1)[-1].split())[:200] for f in files]
     os.makedirs(MODELS, exist_ok=True)
     stored = [f"gcode-{link_id}-{secrets.token_hex(8)}.gcode" for _f in files]
     tools = []
@@ -2461,12 +2490,11 @@ def download_gcode(link_id, gcode_id):
     with db() as con:
         gc = gcode_row(con, link_id, gcode_id)
     return send_from_directory(MODELS, gc["file"], mimetype="application/octet-stream",
-                               as_attachment=True, download_name=gc["name"] or gc["file"])
+                               as_attachment=True, download_name=download_name(gc["name"], gc["file"]))
 
 
 def drop_gcode(name):
-    if name and os.path.exists(os.path.join(MODELS, name)):
-        os.remove(os.path.join(MODELS, name))
+    drop_confined(MODELS, name)
 
 
 def send_print(link_id, base, key, name, path, tools, pid, gcode_id=None):
@@ -2743,7 +2771,7 @@ def model_file(link_id):
     if not p:
         abort(404)
     return send_from_directory(MODELS, p["file"], mimetype="application/octet-stream",
-                               as_attachment=download, download_name=p["file_name"])
+                               as_attachment=download, download_name=download_name(p["file_name"], p["file"]))
 
 
 # --- „In Slicer öffnen“: Der Slicer holt die Datei selbst, ohne Anmeldung, über einen signierten Link ---
@@ -3820,8 +3848,7 @@ def set_printer_image(con, pid, upload):
         with open(os.path.join(IMAGES, name), "wb") as f:
             f.write(data)
     con.execute("UPDATE printers SET image = ? WHERE id = ?", (name, pid))
-    if old and os.path.exists(os.path.join(IMAGES, old)):
-        os.remove(os.path.join(IMAGES, old))
+    drop_image(old)
 
 
 @app.get("/printer-img/<name>")
@@ -3878,8 +3905,8 @@ def delete_printer(pid):
         con.execute("DELETE FROM settings WHERE key = ?", (f"secret:MOONRAKER_API_KEY_{pid}",))
         if not con.execute("SELECT 1 FROM printers WHERE active = 1").fetchone():
             abort(400, _("Mindestens ein Drucker muss aktiv bleiben."))
-        if row and row[0] and os.path.exists(os.path.join(IMAGES, row[0])):   # erst, wenn das Löschen feststeht
-            os.remove(os.path.join(IMAGES, row[0]))
+        if row:   # erst, wenn das Löschen feststeht
+            drop_image(row[0])
     return redirect(url_for("settings", tab="drucker"))
 
 

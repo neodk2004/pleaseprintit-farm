@@ -9,6 +9,15 @@
 - Accept non-ASCII administrator passwords and reject invalid non-ASCII CSRF tokens without a server error.
 - Limit backup password attempts across addresses for admin sessions.
 - Keep login, invitation, password reset and backup password limits separate by purpose.
+### Fixed
+- Downloads handle line breaks in names restored from backups.
+- ntfy access tokens with line breaks no longer interrupt notifications.
+- G-code names with line breaks no longer interrupt downloads.
+- Model names with line breaks no longer interrupt downloads.
+
+### Security
+- Stored model and image references cannot delete or move files outside their directories.
+- Stored G-code references cannot delete files outside the model directory.
 
 ## [1.1.4] – 2026-12-15
 
