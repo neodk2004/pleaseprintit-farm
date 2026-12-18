@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [1.2.0] – 2026-12-18
+
+Idea by elpatron68 (push notifications straight in the app), thank you!
+
+### Added
+- **Browser push (Web Push):** friends switch on push for a device in their profile and receive status changes and messages from the workshop as notifications, without an extra app and without an account with any service. The workshop switches it on under Settings → Notifications and receives new print requests, comments and counter-offers, with its own pause switch. A friend's pause and notification level apply to push as well.
+- It needs no new dependency and no setup: encryption (RFC 8291) and sender identification (VAPID) use `cryptography`, the key is created automatically and stored encrypted in the database. Messages go only to the push services of Google, Mozilla, Apple and Microsoft.
+- Requirement: HTTPS (`PUBLIC_URL`). On iPhone and iPad (iOS 16.4 or later) the app must first be added to the home screen.
+- The privacy page adds a paragraph as soon as a friend uses push.
+
+### Fixed
+- The redirect after sign-in now explicitly rejects addresses that contain a host (additional safeguard, the earlier check already worked).
+
 ## [1.1.5] – 2026-12-16
 
 Reported and fixed by bucketphobia, thank you!

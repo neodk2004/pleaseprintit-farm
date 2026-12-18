@@ -43,6 +43,7 @@ import mail
 import moonraker
 import ntfy
 import push
+import webpush
 from models import MAX_MODEL, embedded_thumbnail, fits, model_kind, volume_cm3
 from preview import MAX_IMAGE, image_ext, preview, shrink
 
@@ -110,6 +111,8 @@ def db():
             active INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, note TEXT);   -- Farm: 0 = keine Grenze
         CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, amount REAL NOT NULL,
             link_id INTEGER, note TEXT, at TEXT NOT NULL);   -- Guthaben-Konto: Summe der Beträge = Kontostand
+        CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER, p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL);   -- Web Push: ein Gerät je Zeile, user_id NULL = Werkstatt
     """)
     con.execute("PRAGMA foreign_keys = ON")
     ccols = {r["name"] for r in con.execute("PRAGMA table_info(colors)")}
@@ -940,12 +943,12 @@ MAX_VOLUME = 1_000_000   # cm³ = 1 m³; mehr kann kein Hobbydrucker
 
 # --- Anmeldung und Rechte -------------------------------------------------
 
-PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "help_page", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file"}
+PUBLIC = {"oidc_login", "oidc_callback", "index", "login", "static", "invite", "help_page", "legal", "robots", "forgot", "reset", "set_lang", "slicer_file", "service_worker"}
 PAGES = {"entry", "new", "profile", "users", "settings", "stats_page"}   # ohne Anmeldung → Login, danach zurück
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ADMIN_ONLY = {"printer_image", "save_previews", "save_currency", "save_cost_estimate", "save_print_time", "save_look", "set_status", "attach_model", "price_parts", "delete_part", "users", "create_invite", "toggle_user", "settings", "save_bed",
               "add_filament", "delete_filament", "add_color", "delete_color", "save_filament_price",
-              "save_legal", "save_help", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy",
+              "save_legal", "save_help", "create_reset", "archive", "stats_page", "save_tip", "save_slicers", "save_notify", "save_ntfy", "test_ntfy", "save_webpush", "test_webpush",
               "save_k2_printer", "test_printer", "start_print",
               "save_bambuddy", "save_bambuddy_sync", "import_bambuddy", "save_spoolman", "save_spoolman_sync", "import_spoolman", "download_backup", "restore_backup", "assign_order", "save_gcode", "delete_gcode", "download_gcode", "mark_gcode", "save_note", "save_photo", "set_price", "set_paid", "toggle_prepay", "add_credit", "save_pay",
               "add_printer", "save_printer", "delete_printer", "assign_printer",
@@ -1145,7 +1148,7 @@ def load_user():
 # eingelöst oder abgebucht werden. SLOW wartet auf fremde Server und sperrt selbst nur beim Speichern.
 # ponytail: ein Schloss für alles, gilt nur in EINEM Prozess (nie --workers > 1); feiner sperren, falls es je staut.
 WRITE = threading.RLock()
-SLOW = {"create_order", "test_mail", "test_ntfy", "import_bambuddy", "import_spoolman", "test_printer", "start_print", "save_gcode"}
+SLOW = {"create_order", "test_mail", "test_ntfy", "test_webpush", "test_push", "import_bambuddy", "import_spoolman", "test_printer", "start_print", "save_gcode"}
 
 
 @app.teardown_request
@@ -1300,7 +1303,7 @@ def safe_next(nxt=None):
     if nxt is None:
         nxt = request.form.get("next", "")
     # isprintable: Browser werfen Tab und Zeilenumbruch aus URLs, aus "/<Tab>/fremd.example" würde "//fremd.example"
-    ok = nxt.isprintable() and nxt.startswith("/") and not nxt.startswith(("//", "/\\"))
+    ok = nxt.isprintable() and nxt.startswith("/") and not nxt.startswith(("//", "/\\")) and not urlparse(nxt).netloc
     return nxt if ok else url_for("index")
 
 
@@ -2157,8 +2160,11 @@ def friends_server(con=None):
 
 def has_way(u):
     """Erreicht den Freund eine Meldung? Per Mail (wenn der Versand eingerichtet ist), ntfy (wenn die Werkstatt einen
-    Server für Freunde eingetragen hat) oder Apprise."""
-    return bool((u["email"] and mail.configured()) or (u["ntfy_topic"] and friends_server()) or u["apprise_url"])
+    Server für Freunde eingetragen hat), Apprise oder Push im Browser."""
+    if (u["email"] and mail.configured()) or (u["ntfy_topic"] and friends_server()) or u["apprise_url"]:
+        return True
+    with db() as con:
+        return bool(push_count(con, u["id"]))
 
 
 def friend_row(con, e, status=None):
@@ -2188,6 +2194,7 @@ def tell_friend(con, e, headline, comment=None, status=None):
     if u["apprise_url"]:
         msg = msg or ntfy_message(e, u["lang"], headline, comment)
         push.send(u["apprise_url"], msg["title"], msg["message"] + "\n" + msg["click"])
+    push_to(con, e["user_id"], lambda: msg or ntfy_message(e, u["lang"], headline, comment))
 
 
 def info_mail(e, to, lang, headline, comment=None, friend=False, url=None):
@@ -2204,7 +2211,7 @@ def info_mail(e, to, lang, headline, comment=None, friend=False, url=None):
 
 
 def notify_workshop(con, e, headline=None, comment=None, url=None):
-    """Mail und/oder ntfy-Nachricht an die Werkstatt, wenn ein Freund etwas einreicht oder schreibt
+    """Mail, ntfy- und/oder Push-Nachricht an die Werkstatt, wenn ein Freund etwas einreicht oder schreibt
     (Adresse und ntfy-Thema in Einstellungen → Werkstatt, beide getrennt pausierbar).
     url ersetzt den Auftragslink, z. B. die Warteschlange, wenn der Auftrag gerade gelöscht wird."""
     name = g.user["name"]
@@ -2216,6 +2223,8 @@ def notify_workshop(con, e, headline=None, comment=None, url=None):
     topic = text_setting(con, "ntfy_url")
     if topic and not text_setting(con, "ntfy_mute"):
         ntfy.send(topic, secret_state(con, "NTFY_TOKEN")[0], ntfy_message(e, lang, headline, comment, printer_name(con, e), url))
+    if not text_setting(con, "push_mute"):
+        push_to(con, None, lambda: ntfy_message(e, lang, headline, comment, printer_name(con, e), url))
 
 
 def ntfy_message(e, lang, headline, comment=None, printer=None, url=None):
@@ -2237,6 +2246,126 @@ def ntfy_message(e, lang, headline, comment=None, printer=None, url=None):
     if PUBLIC_URL:   # Symbol lädt die ntfy-App, also nur mit öffentlicher Adresse
         msg["icon"] = PUBLIC_URL + url_for("static", filename="icon-192.png")
     return msg
+
+
+# --- Web Push: Meldungen direkt an den Browser eines Geräts ---------------------
+# Der Absenderschlüssel (VAPID) entsteht beim ersten Bedarf und liegt verschlüsselt in der Datenbank.
+
+def vapid_key(con, create=False):
+    raw, state = secret_state(con, "VAPID_KEY")
+    if not raw and create:
+        if state == "broken":
+            con.execute("DELETE FROM push_subs")   # Geräte hängen am alten Schlüssel (z. B. nach neuem SECRET_KEY) und müssen neu anmelden
+        put_secret(con, "VAPID_KEY", raw := webpush.b64e(webpush.new_key()))
+    return webpush.b64d(raw) if raw else None
+
+
+def push_run(key, subject, subs, payload):
+    """Im Hintergrund an alle Geräte; Abos, die der Dienst nicht mehr kennt (404/410), werden gelöscht."""
+    gone = [s["endpoint"] for s in subs if webpush.send(key, subject, s, payload) in (404, 410)]
+    if gone:
+        with WRITE, db() as con:
+            con.executemany("DELETE FROM push_subs WHERE endpoint = ?", [(x,) for x in gone])
+
+
+def push_to(con, user_id, make_msg):
+    """Meldung an alle Geräte eines Freundes (user_id) oder der Werkstatt (None). make_msg() baut sie erst, wenn es
+    ein Gerät gibt."""
+    subs = [dict(r) for r in con.execute("SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id IS ?", (user_id,))]
+    key = vapid_key(con) if subs else None
+    if key:
+        msg = make_msg()
+        threading.Thread(target=push_run, args=(key, PUBLIC_URL or request.url_root.rstrip("/"), subs,
+                         {"title": msg["title"], "body": msg["message"], "url": msg["click"]}), daemon=True).start()
+
+
+def push_now(con, user_id, msg):
+    """Testnachricht sofort an die eigenen Geräte; None oder ein kurzer Fehlertext."""
+    subs = [dict(r) for r in con.execute("SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id IS ?", (user_id,))]
+    key = vapid_key(con)
+    if not subs or not key:
+        return "no device"
+    subject = PUBLIC_URL or request.url_root.rstrip("/")
+    codes = [webpush.send(key, subject, s, {"title": msg["title"], "body": msg["message"], "url": msg["click"]}) for s in subs]
+    gone = [s["endpoint"] for s, c in zip(subs, codes) if c in (404, 410)]
+    con.executemany("DELETE FROM push_subs WHERE endpoint = ?", [(x,) for x in gone])
+    return None if any(c in (200, 201, 202) for c in codes) else "send failed"
+
+
+def push_count(con, user_id):
+    return con.execute("SELECT COUNT(*) FROM push_subs WHERE user_id IS ?", (user_id,)).fetchone()[0]
+
+
+def push_owner():
+    """Wem gehört ein Gerät, das sich hier anmeldet: der Werkstatt (None) oder dem angemeldeten Freund."""
+    return None if g.admin else g.user["id"]
+
+
+@app.get("/sw.js")
+def service_worker():
+    """Muss im Hauptverzeichnis liegen, damit er für die ganze App gilt."""
+    return send_from_directory(app.static_folder, "sw.js", mimetype="text/javascript", max_age=0)
+
+
+@app.get("/push/key")
+def push_key():
+    with WRITE, db() as con:   # GET sperrt sonst nicht; zwei Anfragen dürfen nicht zwei Schlüssel anlegen
+        return {"key": webpush.public_key(vapid_key(con, create=True))}
+
+
+@app.post("/push/subscribe")
+def push_subscribe():
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    k = d.get("keys") if isinstance(d.get("keys"), dict) else {}
+    endpoint, p256dh, auth = d.get("endpoint"), k.get("p256dh"), k.get("auth")
+    if not all(isinstance(x, str) for x in (endpoint, p256dh, auth)) or not webpush.allowed(endpoint) \
+            or not webpush.valid_keys(p256dh, auth):
+        abort(400)
+    with db() as con:
+        con.execute("INSERT INTO push_subs (endpoint, user_id, p256dh, auth) VALUES (?, ?, ?, ?) ON CONFLICT(endpoint) "
+                    "DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth",
+                    (endpoint, push_owner(), p256dh, auth))
+        con.execute("DELETE FROM push_subs WHERE user_id IS ? AND rowid NOT IN "   # höchstens 10 Geräte je Konto
+                    "(SELECT rowid FROM push_subs WHERE user_id IS ? ORDER BY rowid DESC LIMIT 10)", (push_owner(),) * 2)
+    return {"ok": True}
+
+
+@app.post("/push/unsubscribe")
+def push_unsubscribe():
+    d = request.get_json(silent=True)
+    endpoint = d.get("endpoint") if isinstance(d, dict) else None
+    with db() as con:
+        if isinstance(endpoint, str):
+            con.execute("DELETE FROM push_subs WHERE endpoint = ? AND user_id IS ?", (endpoint, push_owner()))
+    return {"ok": True}
+
+
+@app.post("/push/check")
+def push_check():
+    """Kennt der Server dieses Gerät für das angemeldete Konto? Das Abo selbst liegt nur im Browser."""
+    d = request.get_json(silent=True)
+    endpoint = d.get("endpoint") if isinstance(d, dict) else None
+    with db() as con:
+        known = isinstance(endpoint, str) and con.execute(
+            "SELECT 1 FROM push_subs WHERE endpoint = ? AND user_id IS ?", (endpoint, push_owner())).fetchone()
+    return {"on": bool(known)}
+
+
+@app.post("/settings/push")
+def save_webpush():
+    with db() as con:
+        put_setting(con, "push_mute", "1" if request.form.get("mute") else "")
+        put_setting(con, "notify_lang", g.lang)
+    return redirect(url_for("settings", tab="meldungen") + "#webpush")
+
+
+@app.post("/settings/push/test")
+def test_webpush():
+    with db() as con:
+        fail = push_now(con, None, {"title": _("Testnachricht von PleasePrintit"), "message": _("Klappt! So melden wir uns bei dir."),
+                                    "click": public("index")})
+    return settings_page("meldungen", push_ok=not fail, push_err=fail), 502 if fail else 200
 
 
 @app.post("/entry/<int:link_id>/comment")
@@ -2903,7 +3032,7 @@ def profile():
 def mine(con):
     """Zahlen fürs Profil: „Für dich gedruckt“ und die eigene Statistik."""
     credit = pay_mode(con) == "credit" and g.user["prepay"]
-    return {"done": printed(con, g.user["id"]), "st": stats(con, g.user["id"]),
+    return {"done": printed(con, g.user["id"]), "st": stats(con, g.user["id"]), "push_devices": push_count(con, g.user["id"]),
             "tip": text_setting(con, "tip_url"), "credit": credit, "balance": balance(con, g.user["id"]),
             "rows": con.execute("SELECT * FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT 20",
                                 (g.user["id"],)).fetchall() if credit else []}
@@ -2924,6 +3053,10 @@ def test_push():
         fail = ntfy.send_now(server + g.user["ntfy_topic"], None, msg)
     if not fail and g.user["apprise_url"]:
         fail = push.send_now(g.user["apprise_url"], msg["title"], msg["message"])
+    if not fail:
+        with db() as con:
+            if push_count(con, g.user["id"]):
+                fail = push_now(con, g.user["id"], msg)
     return render_template("profile.html", mail_on=mail.configured(), **ctx, error=fail and _("Versand fehlgeschlagen. Prüfe deine Angaben."),
                            msg=None if fail else _("Testnachricht ist raus.")), 502 if fail else 200
 
@@ -3227,6 +3360,7 @@ def settings_page(tab, **extra):
                                         for pid, in con.execute("SELECT id FROM printers")},
                                k2_shared_key=bool(os.environ.get("MOONRAKER_API_KEY")),   # gilt, wo kein eigener gesetzt ist
                                k2_moved=text_setting(con, "k2_moved"),
+                               push_mute=text_setting(con, "push_mute"), push_devices=push_count(con, None),
                                bambuddy_url=text_setting(con, "bambuddy_url"),
                                spoolman_url=text_setting(con, "spoolman_url"),
                                empty_colors={f"c:{r[0]}" for r in con.execute("SELECT id FROM colors WHERE empty")},
@@ -3353,7 +3487,7 @@ def scramble(data):
 
 
 def privacy_extra(con, lang):
-    """Absätze zu ntfy und Apprise, die die Datenschutzseite selbst anhängt, sobald der Weg genutzt wird."""
+    """Absätze zu ntfy, Apprise und Push, die die Datenschutzseite selbst anhängt, sobald der Weg genutzt wird."""
     texts = i18n.PRIVACY_EXTRA.get(lang, i18n.PRIVACY_EXTRA["de"])
     parts = []
     if server := friends_server(con):
@@ -3362,6 +3496,8 @@ def privacy_extra(con, lang):
         parts.append(texts["ntfy_own"])
     if con.execute("SELECT 1 FROM users WHERE active = 1 AND apprise_url IS NOT NULL AND apprise_url != '' LIMIT 1").fetchone():
         parts.append(texts["apprise"])
+    if con.execute("SELECT 1 FROM push_subs WHERE user_id IS NOT NULL LIMIT 1").fetchone():
+        parts.append(texts["push"])
     return "\n\n".join(parts)
 
 
