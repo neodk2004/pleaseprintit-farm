@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+Idea and first implementation by ckaczor (core PR #42), thank you!
+
+### Added
+- **Note for the workshop:** friends can add an optional note when submitting a request and change it later from the request details, also after a rejection. The workshop can edit it too. Every change is kept in a history showing who changed it, when, and what it said before; the other side is notified. The note and its history carry over when a request is resubmitted, and the note when it is repeated.
+
 ## [1.2.0] – 2026-12-18
 
 Idea by elpatron68 (push notifications straight in the app), thank you!
