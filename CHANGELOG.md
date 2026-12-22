@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.2.1] – 2026-12-22
+
 Idea and first implementation by ckaczor (core PR #42), thank you!
 
 ### Added
