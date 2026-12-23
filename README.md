@@ -34,7 +34,7 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 - **System backup** under Settings → Workshop: database and images, without 3D files, up to 100 MB. Friends sign in again after a restore.
 - **3D files on their own drive:** stop the app, move `data/models`, `chown` the folder to uid 1000, set `MODELS_PATH` and `COMPOSE_FILE=compose.yaml:compose.models.yaml` in `.env`.
 
-Everything else works like the base app: see its [README](https://github.com/neodk2004/pleaseprintit/blob/main/README.en.md) and [manual](https://github.com/neodk2004/pleaseprintit/blob/main/docs/MANUAL.md). Where those mention image or repository names, use the ones below.
+Everything else works like the base app: see its [README](https://github.com/neodk2004/pleaseprintit/blob/main/README.en.md) and [manual](https://github.com/neodk2004/pleaseprintit/blob/main/docs/MANUAL.md). The token API for scripts at the printer is described in [docs/API.md](docs/API.md). Where those mention image or repository names, use the ones below.
 
 ## Getting started
 
