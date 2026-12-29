@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.5.0] – 2026-12-29
+
+### Added
+- **Printer maintenance:** a new workshop page with tasks per printer and an interval in days, split into overdue, coming up and done, with progress bars, notes and a history. The app reports due tasks once by e-mail, ntfy or push (from 8 a.m., can be switched off per task). Your farm printers are suggested in the forms, and renaming a printer takes its tasks and history along. Templates with guide values for 38 printer models, filter by printer, delete by press and hold.
+
 ## [1.4.1] – 2026-12-23
 
 ### Added

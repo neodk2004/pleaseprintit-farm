@@ -26,6 +26,9 @@ The edition of [PleasePrintit](https://github.com/neodk2004/pleaseprintit) for *
 - **Assign** requests (also by **drag and drop** in the list), one queue per printer, filter and statistics per printer
 - Optional **picture** per printer
 - **Loaded colours** per printer, assignment by hand, as a suggestion or automatically (fits the bed, has the colour, shortest queue)
+- **Maintenance** per printer: tasks with an interval in days, sorted into overdue, coming up and done, with a history and a reminder by e-mail, ntfy or push. Your printers are suggested in the form, renaming one takes its tasks along. Templates with guide values for 38 printer models
+
+  ![Maintenance list](docs/maintenance.png)
 - Friends only see their **position**, never printer names
 - **Sign-in with OpenID Connect** (e.g. Authentik) in addition to invite and password
 
